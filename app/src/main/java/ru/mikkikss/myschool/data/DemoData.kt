@@ -234,18 +234,18 @@ object DemoData {
         )
 
         val ranking = listOf(
-            RankMember("demo-peer-3e14", null, RankInfo(4.86, 1, "active", "up")),
-            RankMember(ME_ID, null, RankInfo(4.62, 2, "active", "up")),
-            RankMember("demo-peer-6f73", null, RankInfo(4.45, 3, "active", "stable")),
-            RankMember("demo-peer-c59b", null, RankInfo(4.21, 4, "active", "down")),
-            RankMember("demo-peer-2325", null, RankInfo(3.98, 5, "active", "stable")),
+            RankMember("demo-peer-3e14", null, RankInfo(4.86, 1, "active", "up", 4.78, 2, "active", "stable")),
+            RankMember(ME_ID, null, RankInfo(4.62, 2, "active", "up", 4.82, 1, "active", "up")),
+            RankMember("demo-peer-6f73", null, RankInfo(4.45, 3, "active", "stable", 4.50, 3, "active", "up")),
+            RankMember("demo-peer-c59b", null, RankInfo(4.21, 4, "active", "down", 4.15, 4, "active", "down")),
+            RankMember("demo-peer-2325", null, RankInfo(3.98, 5, "active", "stable", 4.02, 5, "active", "up")),
         )
 
         val subjectRankings = listOf(
-            SubjectRankItem(3L, "Информатика", RankInfo(4.83, 1, "active", "up")),
-            SubjectRankItem(1L, "Алгебра", RankInfo(4.60, 2, "active", "up")),
-            SubjectRankItem(2L, "Физика", RankInfo(4.50, 3, "active", "up")),
-            SubjectRankItem(4L, "Русский язык", RankInfo(4.25, 5, "active", "stable")),
+            SubjectRankItem(3L, "Информатика", RankInfo(4.83, 1, "active", "up", 4.90, 1, "active", "up")),
+            SubjectRankItem(1L, "Алгебра", RankInfo(4.60, 2, "active", "up", 4.75, 1, "active", "up")),
+            SubjectRankItem(2L, "Физика", RankInfo(4.50, 3, "active", "up", 4.60, 2, "active", "up")),
+            SubjectRankItem(4L, "Русский язык", RankInfo(4.25, 5, "active", "stable", 4.35, 4, "active", "up")),
         )
 
         val schoolDetails = SchoolDetails(

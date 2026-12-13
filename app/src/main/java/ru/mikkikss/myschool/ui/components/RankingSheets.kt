@@ -16,12 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -58,14 +59,19 @@ fun RankingMemberRow(
     member: RankMember,
     viewModel: MainViewModel,
     uiState: MainUiState,
+    monthly: Boolean = false,
+    fallbackPlace: Int = member.rank.rankPlace,
 ) {
     val resolved = remember(member.personId, uiState.classmateNames, uiState.snapshot) {
         viewModel.resolvePerson(member.personId)
     }
     var showRenameDialog by remember { mutableStateOf(false) }
 
-    val place = member.rank.rankPlace
-    val average = member.rank.averageMarkFive
+    val rawPlace = member.rank.place(monthly)
+    val place = if (rawPlace > 0) rawPlace else fallbackPlace
+    val average = member.rank.average(monthly)
+    val trend = member.rank.trendFor(monthly)
+
     val (medalBg, medalFg) = Palette.medalColors(place)
     val badgeBg = if (medalBg == Color.Transparent) MaterialTheme.colorScheme.surfaceContainerHigh else medalBg
     val badgeFg = if (medalFg == Color.Unspecified) MaterialTheme.colorScheme.onSurface else medalFg
@@ -148,7 +154,7 @@ fun RankingMemberRow(
 
             Spacer(Modifier.width(8.dp))
 
-            when (member.rank.trend?.lowercase(Locale.ROOT)) {
+            when (trend?.lowercase(Locale.ROOT)) {
                 "up" -> Icon(
                     Icons.AutoMirrored.Rounded.TrendingUp,
                     contentDescription = null,
@@ -163,17 +169,19 @@ fun RankingMemberRow(
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = scoreColor.copy(alpha = 0.16f),
-            ) {
-                Text(
-                    text = String.format(Locale.US, "%.2f", average),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = scoreColor,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                )
+            if (average > 0.0) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = scoreColor.copy(alpha = 0.16f),
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.2f", average),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = scoreColor,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }
             }
 
             if (canRename) {
@@ -198,7 +206,7 @@ fun RankingMemberRow(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "$place место • балл ${String.format(Locale.US, "%.2f", average)}\nИмя сохранится во всех топах четвертей и предметов.",
+                        text = "$place место • балл ${String.format(Locale.US, "%.2f", average)}\nИмя сохранится во всех топах (месяц, год и предметы).",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -241,28 +249,32 @@ fun RankingMemberRow(
 
 @Composable
 fun ClassRankingSheet(
-    title: String,
-    subtitle: String?,
-    queryDate: String?,
+    initialMonthly: Boolean,
+    queryDate: String,
     viewModel: MainViewModel,
     uiState: MainUiState,
 ) {
+    var monthly by remember(initialMonthly) { mutableStateOf(initialMonthly) }
+
     LaunchedEffect(queryDate) {
-        if (!queryDate.isNullOrBlank()) viewModel.fetchQuarterRanking(queryDate)
+        val existing = uiState.snapshot?.classRanking
+        if (existing.isNullOrEmpty()) {
+            viewModel.fetchQuarterRanking(queryDate)
+        }
     }
 
-    val members = if (queryDate != null) {
-        uiState.quarterRankings[queryDate]?.takeIf { it.isNotEmpty() }
-            ?: uiState.quarterRankings[queryDate]
-    } else uiState.snapshot?.classRanking
-    val failed = queryDate != null && queryDate in uiState.quarterRankingFailed
-    val sorted = remember(members) { members?.sortedBy { it.rank.rankPlace } }
+    val rawMembers = uiState.snapshot?.classRanking?.takeIf { it.isNotEmpty() }
+        ?: uiState.quarterRankings[queryDate]
+    val failed = rawMembers == null && queryDate in uiState.quarterRankingFailed
 
     RankingSheetBody(
-        title = title,
-        subtitle = subtitle,
-        members = sorted,
-        errorText = if (failed && sorted == null) "Рейтинг за этот период недоступен" else null,
+        title = if (monthly) "Топ класса • За месяц" else "Топ класса • За год",
+        subtitle = if (monthly) "Рейтинг за последние 30 дней" else "Общий рейтинг с начала учебного года",
+        rawMembers = rawMembers,
+        monthly = monthly,
+        onMonthlyChange = { monthly = it },
+        errorText = if (failed) "Рейтинг сейчас недоступен" else null,
+        showServerMismatchNote = true,
         viewModel = viewModel,
         uiState = uiState,
     )
@@ -274,21 +286,26 @@ fun SubjectRankingSheet(
     subjectName: String,
     viewModel: MainViewModel,
     uiState: MainUiState,
+    initialMonthly: Boolean = false,
 ) {
+    var monthly by remember(subjectId, initialMonthly) { mutableStateOf(initialMonthly) }
     var members by remember(subjectId) { mutableStateOf<List<RankMember>?>(null) }
     var errorText by remember(subjectId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(subjectId) {
         viewModel.getSubjectRankingMembers(subjectId)
-            .onSuccess { members = it.sortedBy { m -> m.rank.rankPlace } }
+            .onSuccess { members = it }
             .onFailure { errorText = it.localizedMessage ?: "Не удалось загрузить рейтинг" }
     }
 
     RankingSheetBody(
         title = subjectName,
-        subtitle = "На основе оценок за текущий период",
-        members = members,
+        subtitle = if (monthly) "Топ класса за последние 30 дней" else "Общий топ класса за год",
+        rawMembers = members,
+        monthly = monthly,
+        onMonthlyChange = { monthly = it },
         errorText = errorText,
+        showServerMismatchNote = true,
         viewModel = viewModel,
         uiState = uiState,
     )
@@ -298,18 +315,33 @@ fun SubjectRankingSheet(
 private fun RankingSheetBody(
     title: String,
     subtitle: String?,
-    members: List<RankMember>?,
+    rawMembers: List<RankMember>?,
+    monthly: Boolean,
+    onMonthlyChange: (Boolean) -> Unit,
     errorText: String?,
+    showServerMismatchNote: Boolean,
     viewModel: MainViewModel,
     uiState: MainUiState,
 ) {
+    val hasMonthlyData = remember(rawMembers) { rawMembers?.any { it.rank.hasMonthly } == true }
+    val filteredMembers = remember(rawMembers, monthly) {
+        rawMembers
+            ?.filter { if (monthly) it.rank.hasMonthly else it.rank.hasYearly }
+            ?.sortedWith(
+                compareBy<RankMember> {
+                    val p = it.rank.place(monthly)
+                    if (p > 0) p else Int.MAX_VALUE
+                }.thenByDescending { it.rank.average(monthly) }
+            )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 240.dp, max = 640.dp),
+            .heightIn(min = 260.dp, max = 650.dp),
     ) {
         when {
-            members == null && errorText == null -> {
+            rawMembers == null && errorText == null -> {
                 Column(
                     modifier = Modifier.align(Alignment.Center).padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -326,19 +358,10 @@ private fun RankingSheetBody(
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 )
             }
-            members.isNullOrEmpty() -> {
-                Column(
-                    modifier = Modifier.align(Alignment.Center).padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text("За этот период рейтинга пока нет", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
             else -> {
-                val hasUnnamed = remember(members, uiState.classmateNames) {
-                    members.any { !viewModel.resolvePerson(it.personId).isNamed }
+                val list = filteredMembers.orEmpty()
+                val hasUnnamed = remember(list, uiState.classmateNames) {
+                    list.any { !viewModel.resolvePerson(it.personId).isNamed }
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
@@ -351,8 +374,74 @@ private fun RankingSheetBody(
                                 Spacer(Modifier.height(2.dp))
                                 Text(subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            if (hasUnnamed) {
+
+                            Spacer(Modifier.height(12.dp))
+
+                            // Month / Year toggle inside sheet
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(4.dp)) {
+                                    listOf(true to "За месяц (30 дней)", false to "За год").forEach { (isMonthTab, label) ->
+                                        val selected = monthly == isMonthTab
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(
+                                                    if (selected) Palette.AccentBlue
+                                                    else Color.Transparent
+                                                )
+                                                .clickable { onMonthlyChange(isMonthTab) }
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showServerMismatchNote) {
                                 Spacer(Modifier.height(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Palette.MarkThree.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Palette.MarkThree.copy(alpha = 0.28f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Info,
+                                            contentDescription = null,
+                                            tint = Palette.MarkThree,
+                                            modifier = Modifier.padding(top = 1.dp).size(16.dp),
+                                        )
+                                        Text(
+                                            text = "Балл в рейтинге может отличаться от калькулятора — это ошибка подсчёта на сервере «Моей школы» (сервер считает его не по четвертям и с задержкой).",
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (hasUnnamed && list.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -368,8 +457,43 @@ private fun RankingSheetBody(
                             }
                         }
                     }
-                    items(members, key = { it.personId }) { m ->
-                        RankingMemberRow(member = m, viewModel = viewModel, uiState = uiState)
+
+                    if (list.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 28.dp, horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = if (monthly && !hasMonthlyData) {
+                                        "Сервер не прислал рейтинг за последние 30 дней"
+                                    } else {
+                                        "За этот период рейтинга пока нет"
+                                    },
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (monthly && !hasMonthlyData) {
+                                    TextButton(onClick = { onMonthlyChange(false) }) {
+                                        Text("Показать рейтинг за год")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(list, key = { _, m -> "${m.personId}_$monthly" }) { idx, m ->
+                            RankingMemberRow(
+                                member = m,
+                                monthly = monthly,
+                                fallbackPlace = idx + 1,
+                                viewModel = viewModel,
+                                uiState = uiState,
+                            )
+                        }
                     }
                 }
             }

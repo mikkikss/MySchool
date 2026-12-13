@@ -282,7 +282,28 @@ data class RankInfo(
     @SerializedName("rankPlace") val rankPlace: Int = 0,
     @SerializedName("rankStatus") val rankStatus: String? = null,
     @SerializedName("trend") val trend: String? = null,
-)
+    @SerializedName("averageMarkFive30") val averageMarkFive30: Double? = null,
+    @SerializedName("rankPlace30") val rankPlace30: Int? = null,
+    @SerializedName("rankStatus30") val rankStatus30: String? = null,
+    @SerializedName("trend30") val trend30: String? = null,
+) {
+    val hasMonthly: Boolean
+        get() = (rankPlace30 ?: 0) > 0 || (averageMarkFive30 ?: 0.0) > 0.0
+
+    val hasYearly: Boolean
+        get() = rankPlace > 0 || averageMarkFive > 0.0
+
+    fun place(monthly: Boolean): Int =
+        if (monthly) (rankPlace30 ?: 0) else rankPlace
+
+    fun average(monthly: Boolean): Double =
+        if (monthly) (averageMarkFive30 ?: 0.0) else averageMarkFive
+
+    fun trendFor(monthly: Boolean): String? {
+        val raw = if (monthly) trend30 ?: rankStatus30 else trend ?: rankStatus
+        return raw?.takeIf { it.equals("up", ignoreCase = true) || it.equals("down", ignoreCase = true) }
+    }
+}
 
 // --- School & Classmates & Avatars ---
 

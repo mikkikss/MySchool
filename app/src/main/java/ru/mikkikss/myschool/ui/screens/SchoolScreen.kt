@@ -1,5 +1,6 @@
 package ru.mikkikss.myschool.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +23,9 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.Leaderboard
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,34 +45,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.GradeCalculator
-import ru.mikkikss.myschool.data.RankMember
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
 import ru.mikkikss.myschool.ui.components.ClassRankingSheet
 import ru.mikkikss.myschool.ui.components.SubjectRankingSheet
 import ru.mikkikss.myschool.ui.theme.Palette
 import java.util.Locale
-
-private data class QuarterPanel(
-    val id: String,
-    val title: String,
-    val badge: String,
-    val subtitle: String,
-    val queryDate: String?,
-    val isCurrent: Boolean,
-    val isFuture: Boolean,
-    val isYear: Boolean,
-    val localAverage: Double?,
-)
 
 private data class SubjectTopItem(
     val subjectId: Long,
@@ -91,127 +80,93 @@ fun SchoolScreen(
     val subjects = uiState.snapshot?.subjectMarks.orEmpty()
     val myPersonId = uiState.activeChild?.contingentGuid
 
-    var openedClassTop by remember { mutableStateOf<QuarterPanel?>(null) }
+    val classRanking = remember(uiState.snapshot?.classRanking, uiState.quarterRankings, todayIso) {
+        uiState.snapshot?.classRanking?.takeIf { it.isNotEmpty() }
+            ?: uiState.quarterRankings[todayIso]
+    }
+    val rankingFailed = classRanking == null && todayIso in uiState.quarterRankingFailed
+    val isRankingLoading = classRanking == null && !rankingFailed && uiState.isSyncing
+
+    LaunchedEffect(todayIso, classRanking) {
+        if (classRanking.isNullOrEmpty() && !rankingFailed) {
+            viewModel.fetchQuarterRanking(todayIso)
+        }
+    }
+
+    val meRank = remember(classRanking, myPersonId) {
+        classRanking?.firstOrNull { it.personId == myPersonId }
+    }
+    val monthlyMembersCount = remember(classRanking) {
+        classRanking?.count { it.rank.hasMonthly } ?: 0
+    }
+    val yearlyMembersCount = remember(classRanking) {
+        classRanking?.count { it.rank.hasYearly } ?: 0
+    }
+
+    val subjectRankingRaw = uiState.snapshot?.subjectRanking.orEmpty()
+    val hasMonthlySubjects = remember(subjectRankingRaw) {
+        subjectRankingRaw.any { it.rank.hasMonthly }
+    }
+    var subjectMonthly by remember(hasMonthlySubjects) { mutableStateOf(hasMonthlySubjects) }
+
+    var openedClassTopMonthly by remember { mutableStateOf<Boolean?>(null) }
     var openedSubjectTop by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
-    val quarterPanels = remember(subjects, todayIso) {
-        val periodsMap = linkedMapOf<String, Pair<String, String>>()
-        subjects.forEach { s ->
-            s.periods?.forEach { p ->
-                val t = p.title.trim()
-                if (t.isNotBlank() && !periodsMap.containsKey(t)) {
-                    periodsMap[t] = p.startIso.take(10) to p.endIso.take(10)
-                }
-            }
-        }
-        val sorted = periodsMap.entries.sortedBy { it.value.first }
-        val romans = listOf("I", "II", "III", "IV")
-
-        val basePanels = if (sorted.isNotEmpty()) {
-            sorted.mapIndexed { idx, (title, range) ->
-                val (sIso, eIso) = range
-                val sDate = DateUtils.parseIsoDate(sIso)
-                val eDate = DateUtils.parseIsoDate(eIso)
-                val isFuture = sDate != null && today.isBefore(sDate)
-                val isCurrent = sDate != null && eDate != null && !today.isBefore(sDate) && !today.isAfter(eDate)
-
-                val avgs = subjects.mapNotNull { subj ->
-                    val p = subj.periods?.firstOrNull { it.title.trim() == title } ?: return@mapNotNull null
-                    p.value.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
-                        ?: GradeCalculator.fromGradeItems(p.marks).takeIf { it.isNotEmpty() }
-                            ?.let { GradeCalculator.weightedAverage(it) }
-                }
-
-                val qDate = when {
-                    isFuture -> null
-                    isCurrent -> todayIso
-                    eIso.isNotBlank() -> minOf(eIso, todayIso)
-                    else -> todayIso
-                }
-
-                val sub = when {
-                    isFuture && sDate != null -> "с ${DateUtils.shortDay(sDate)}"
-                    isCurrent -> "Текущий период"
-                    eDate != null -> "до ${DateUtils.shortDay(eDate)}"
-                    else -> ""
-                }
-
-                QuarterPanel(
-                    id = "q_$idx",
-                    title = title,
-                    badge = romans.getOrElse(idx) { "${idx + 1}" },
-                    subtitle = sub,
-                    queryDate = qDate,
-                    isCurrent = isCurrent,
-                    isFuture = isFuture,
-                    isYear = false,
-                    localAverage = if (avgs.isNotEmpty()) avgs.average() else null,
+    val subjectTopRows = remember(subjectRankingRaw, subjects, subjectMonthly) {
+        val rankedIds = mutableSetOf<Long>()
+        val list = mutableListOf<SubjectTopItem>()
+        subjectRankingRaw
+            .mapNotNull { sr ->
+                val place = sr.rank.place(subjectMonthly).takeIf { it > 0 }
+                val avg = sr.rank.average(subjectMonthly).takeIf { it > 0.0 }
+                if (place == null && avg == null) return@mapNotNull null
+                rankedIds += sr.subjectId
+                SubjectTopItem(
+                    subjectId = sr.subjectId,
+                    subjectName = sr.subjectName,
+                    rankPlace = place,
+                    average = avg,
+                    trend = sr.rank.trendFor(subjectMonthly),
                 )
             }
-        } else {
-            listOf(
-                QuarterPanel("q1", "1 четверть", "I", "Период 1", todayIso, false, false, false, null),
-                QuarterPanel("q2", "2 четверть", "II", "Сейчас", todayIso, true, false, false, null),
+            .sortedWith(
+                compareBy<SubjectTopItem> { it.rankPlace ?: Int.MAX_VALUE }
+                    .thenByDescending { it.average ?: 0.0 }
             )
-        }
+            .forEach { list += it }
 
-        val yearAvgs = subjects.mapNotNull {
-            it.averageByAll.replace(',', '.').toDoubleOrNull()?.takeIf { v -> v > 0.0 }
-                ?: it.average.replace(',', '.').toDoubleOrNull()?.takeIf { v -> v > 0.0 }
-        }
-
-        basePanels + QuarterPanel(
-            id = "year",
-            title = "За год",
-            badge = "★",
-            subtitle = "Общий рейтинг",
-            queryDate = todayIso,
-            isCurrent = false,
-            isFuture = false,
-            isYear = true,
-            localAverage = if (yearAvgs.isNotEmpty()) yearAvgs.average() else null,
-        )
-    }
-
-    LaunchedEffect(quarterPanels) {
-        quarterPanels.mapNotNull { it.queryDate }.distinct().forEach { dateIso ->
-            viewModel.fetchQuarterRanking(dateIso)
-        }
-    }
-
-    val subjectTopRows = remember(uiState.snapshot) {
-        val ranked = uiState.snapshot?.subjectRanking.orEmpty()
-        val rankedIds = ranked.map { it.subjectId }.toSet()
-        val list = mutableListOf<SubjectTopItem>()
-        ranked
-            .sortedWith(compareBy<ru.mikkikss.myschool.data.SubjectRankItem> { it.rank.rankPlace }
-                .thenByDescending { it.rank.averageMarkFive })
-            .forEach { sr ->
-                list += SubjectTopItem(sr.subjectId, sr.subjectName, sr.rank.rankPlace, sr.rank.averageMarkFive, sr.rank.trend)
-            }
         subjects.filter { it.subjectId !in rankedIds }.sortedBy { it.subjectName }.forEach { s ->
-            val avg = s.average.replace(',', '.').toDoubleOrNull()
+            val avg = s.average.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
             list += SubjectTopItem(s.subjectId, s.subjectName, null, avg, null)
         }
         list
     }
 
-    val currentAvgText = remember(subjects) {
+    // Exact same active quarter + average formula as MarksScreen -> QuarterCalculatorTab
+    val activeQuarterStats = remember(subjects) {
+        val periods = extractOrderedPeriods(subjects)
+        val idx = currentPeriodIndex(subjects, periods)
+        val activeTitle = periods.getOrNull(idx)
         val avgs = subjects.mapNotNull { s ->
-            val p = s.periods?.lastOrNull { it.marks.isNotEmpty() } ?: return@mapNotNull null
+            val p = if (activeTitle != null) {
+                s.periods?.firstOrNull { it.title.trim() == activeTitle }
+            } else {
+                s.periods?.lastOrNull()
+            } ?: return@mapNotNull null
+            if (p.marks.isEmpty()) return@mapNotNull null
             val w = GradeCalculator.fromGradeItems(p.marks)
             if (w.isEmpty()) null else GradeCalculator.weightedAverage(w)
         }
-        if (avgs.isNotEmpty()) GradeCalculator.formatAverage(avgs.average()) else null
+        val avgText = if (avgs.isNotEmpty()) GradeCalculator.formatAverage(avgs.average()) else null
+        activeTitle to avgText
     }
-
-    val rows = remember(quarterPanels) { quarterPanels.chunked(2) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Class rating header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -219,7 +174,7 @@ fun SchoolScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "ТОП ПО ЧЕТВЕРТЯМ И ЗА ГОД",
+                    text = "ТОП КЛАССА",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp,
@@ -229,34 +184,82 @@ fun SchoolScreen(
             }
         }
 
-        rows.forEach { rowPanels ->
-            item(key = rowPanels.joinToString("_") { it.id }) {
+        // Two big panels: За месяц (30 дней) and За год
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val monthPlace = meRank?.rank?.rankPlace30?.takeIf { it > 0 }
+                val monthAvg = meRank?.rank?.averageMarkFive30?.takeIf { it > 0.0 }
+                RatingPeriodCard(
+                    title = "За месяц",
+                    pill = "30 дней",
+                    icon = Icons.Rounded.CalendarMonth,
+                    place = monthPlace,
+                    average = monthAvg,
+                    total = monthlyMembersCount.takeIf { it > 0 },
+                    emptySubtitle = "Последние 30 дней",
+                    accent = Palette.AccentBlue,
+                    borderColor = Palette.AccentBlue.copy(alpha = 0.45f),
+                    isLoading = isRankingLoading || (monthPlace == null && uiState.isSyncing),
+                    modifier = Modifier.weight(1f),
+                    onClick = { openedClassTopMonthly = true },
+                )
+
+                val yearPlace = meRank?.rank?.rankPlace?.takeIf { it > 0 }
+                val yearAvg = meRank?.rank?.averageMarkFive?.takeIf { it > 0.0 }
+                RatingPeriodCard(
+                    title = "За год",
+                    pill = "Весь год",
+                    icon = Icons.Rounded.Star,
+                    place = yearPlace,
+                    average = yearAvg,
+                    total = yearlyMembersCount.takeIf { it > 0 },
+                    emptySubtitle = "Общий рейтинг",
+                    accent = Palette.Gold,
+                    borderColor = Palette.Gold.copy(alpha = 0.40f),
+                    isLoading = isRankingLoading || (yearPlace == null && uiState.isSyncing),
+                    modifier = Modifier.weight(1f),
+                    onClick = { openedClassTopMonthly = false },
+                )
+            }
+        }
+
+        // Honest explanation of server-side calculation bug in MySchool
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Palette.MarkThree.copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, Palette.MarkThree.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    rowPanels.forEach { panel ->
-                        val rawRanking = panel.queryDate?.let { uiState.quarterRankings[it] }
-                        val ranking = rawRanking?.takeIf { it.isNotEmpty() }
-                            ?: if (panel.isCurrent || panel.isYear) uiState.snapshot?.classRanking?.takeIf { it.isNotEmpty() } else null
-                        val failed = panel.queryDate != null && (panel.queryDate in uiState.quarterRankingFailed || (rawRanking != null && rawRanking.isEmpty()))
-                        val me = ranking?.firstOrNull { it.personId == myPersonId }
-                        QuarterTopCard(
-                            panel = panel,
-                            me = me,
-                            total = ranking?.size,
-                            isLoading = !panel.isFuture && panel.queryDate != null && ranking == null && !failed,
-                            isWide = rowPanels.size == 1,
-                            modifier = Modifier.weight(1f),
-                            onClick = { if (!panel.isFuture) openedClassTop = panel },
-                        )
-                    }
+                    Icon(
+                        Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = Palette.MarkThree,
+                        modifier = Modifier.padding(top = 1.dp).size(17.dp),
+                    )
+                    Text(
+                        text = "Балл в топе может отличаться от реального — это ошибка подсчёта на стороне «Моей школы» (сервер считает рейтинг не по четвертям и с задержкой). Точный балл за четверть смотри ниже в Калькуляторе.",
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
 
-        // Quarter Calculator shortcut
+        // Quarter Calculator shortcut (synced identically with QuarterCalculatorTab)
         item {
+            val (quarterTitle, currentAvgText) = activeQuarterStats
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -283,7 +286,12 @@ fun SchoolScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Калькулятор четверти", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Прогноз оценок и сколько нужно до цели", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = if (!quarterTitle.isNullOrBlank()) "$quarterTitle • точный балл и прогноз"
+                            else "Точный балл и сколько нужно до цели",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     if (currentAvgText != null) {
                         Surface(shape = RoundedCornerShape(10.dp), color = Palette.AccentBlue.copy(alpha = 0.16f)) {
@@ -302,7 +310,7 @@ fun SchoolScreen(
             }
         }
 
-        // Top by subjects header
+        // Top by subjects header + Month/Year switch
         item {
             Spacer(Modifier.height(4.dp))
             Row(
@@ -317,7 +325,30 @@ fun SchoolScreen(
                     letterSpacing = 0.6.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Icon(Icons.Rounded.Leaderboard, null, tint = Palette.AccentBlueSoft, modifier = Modifier.size(16.dp))
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(Modifier.padding(3.dp)) {
+                        listOf(true to "Месяц", false to "Год").forEach { (isMonth, label) ->
+                            val selected = subjectMonthly == isMonth
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) Palette.AccentBlue else Color.Transparent)
+                                    .clickable { subjectMonthly = isMonth }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -374,7 +405,11 @@ fun SchoolScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = if (place != null) "$place место в классе" else "Открыть топ класса",
+                                        text = if (place != null) {
+                                            if (subjectMonthly) "$place место за месяц" else "$place место в классе"
+                                        } else {
+                                            "Открыть топ класса"
+                                        },
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -429,15 +464,14 @@ fun SchoolScreen(
         item { Spacer(Modifier.height(10.dp)) }
     }
 
-    openedClassTop?.let { panel ->
+    openedClassTopMonthly?.let { isMonth ->
         ModalBottomSheet(
-            onDismissRequest = { openedClassTop = null },
+            onDismissRequest = { openedClassTopMonthly = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             ClassRankingSheet(
-                title = "Топ класса • ${panel.title}",
-                subtitle = panel.subtitle,
-                queryDate = panel.queryDate,
+                initialMonthly = isMonth,
+                queryDate = todayIso,
                 viewModel = viewModel,
                 uiState = uiState,
             )
@@ -452,6 +486,7 @@ fun SchoolScreen(
             SubjectRankingSheet(
                 subjectId = id,
                 subjectName = name,
+                initialMonthly = subjectMonthly,
                 viewModel = viewModel,
                 uiState = uiState,
             )
@@ -460,152 +495,101 @@ fun SchoolScreen(
 }
 
 @Composable
-private fun QuarterTopCard(
-    panel: QuarterPanel,
-    me: RankMember?,
+private fun RatingPeriodCard(
+    title: String,
+    pill: String,
+    icon: ImageVector,
+    place: Int?,
+    average: Double?,
     total: Int?,
+    emptySubtitle: String,
+    accent: Color,
+    borderColor: Color,
     isLoading: Boolean,
-    isWide: Boolean,
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
-    val place = me?.rank?.rankPlace
-    val avg = me?.rank?.averageMarkFive ?: panel.localAverage
-    val accent = when {
-        panel.isYear || place == 1 -> Palette.Gold
-        place == 2 -> Palette.Silver
-        place == 3 -> Palette.Bronze
-        panel.isCurrent -> Palette.AccentBlue
-        else -> Palette.AccentBlueSoft
-    }
-    val borderColor = when {
-        panel.isYear -> Palette.Gold.copy(alpha = 0.35f)
-        panel.isCurrent -> Palette.AccentBlue.copy(alpha = 0.45f)
-        else -> Color.Transparent
+    val placeAccent = when (place) {
+        1 -> Palette.Gold
+        2 -> Palette.Silver
+        3 -> Palette.Bronze
+        else -> accent
     }
 
     Card(
         modifier = modifier
-            .height(if (isWide) 104.dp else 138.dp)
-            .alpha(if (panel.isFuture) 0.58f else 1f)
+            .height(144.dp)
             .clip(RoundedCornerShape(22.dp))
-            .then(if (borderColor != Color.Transparent) Modifier.border(1.2.dp, borderColor, RoundedCornerShape(22.dp)) else Modifier)
-            .clickable(enabled = !panel.isFuture, onClick = onClick),
+            .border(1.2.dp, borderColor, RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        if (isWide) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
             Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(accent.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Star, null, tint = accent, modifier = Modifier.size(24.dp))
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text(panel.title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(2.dp))
-                        val line = buildString {
-                            if (avg != null) append("Средний ${String.format(Locale.US, "%.2f", avg)}")
-                            else append(panel.subtitle)
-                            if (total != null && total > 0) append(" • из $total")
-                        }
-                        Text(line, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = when {
-                                place != null -> "#$place"
-                                isLoading -> "..."
-                                else -> "—"
-                            },
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (place != null) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(if (place != null) "место" else "рейтинг", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(14.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(accent.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(panel.badge, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = accent)
-                    }
-                    val pill = when {
-                        panel.isCurrent -> "Сейчас"
-                        panel.isFuture -> "Скоро"
-                        else -> "Итог"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (panel.isCurrent) Palette.AccentBlue.copy(alpha = 0.2f)
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = pill,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (panel.isCurrent) Palette.AccentBlueSoft else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
                 }
-
-                Text(
-                    text = when {
-                        panel.isFuture -> "—"
-                        place != null -> "$place место"
-                        isLoading -> "..."
-                        else -> "Нет данных"
-                    },
-                    fontSize = if (place != null) 21.sp else 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = when {
-                        panel.isFuture -> MaterialTheme.colorScheme.onSurfaceVariant
-                        place != null && place <= 3 -> accent
-                        place != null -> MaterialTheme.colorScheme.onSurface
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                )
-
-                Column {
-                    Text(panel.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = accent.copy(alpha = 0.18f),
+                ) {
                     Text(
-                        text = if (avg != null) "Средний ${String.format(Locale.US, "%.2f", avg)}" else panel.subtitle,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        text = pill,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
+            }
+
+            Text(
+                text = when {
+                    place != null -> "$place место"
+                    isLoading -> "..."
+                    else -> "Нет данных"
+                },
+                fontSize = if (place != null) 22.sp else 17.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = when {
+                    place != null && place <= 3 -> placeAccent
+                    place != null -> MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
+
+            Column {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val subLine = buildString {
+                    if (average != null) {
+                        append("Балл ${String.format(Locale.US, "%.2f", average)}")
+                        if (total != null && total > 0) append(" • из $total")
+                    } else {
+                        append(emptySubtitle)
+                    }
+                }
+                Text(
+                    text = subLine,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

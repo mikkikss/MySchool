@@ -1,11 +1,14 @@
 package ru.mikkikss.myschool
 
+import com.google.gson.Gson
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.mikkikss.myschool.data.GradeCalculator
 import ru.mikkikss.myschool.data.GradeCalculator.WeightedGrade
+import ru.mikkikss.myschool.data.RankMember
 import ru.mikkikss.myschool.data.Region
 
 class GradeCalculatorTest {
@@ -61,5 +64,34 @@ class GradeCalculatorTest {
         assertEquals(Region.TATARSTAN, Region.matchByIssuer("https://ms-edu.tatar.ru"))
         assertEquals(Region.TYUMEN, Region.matchByIssuer("https://myschool.72to.ru"))
         assertEquals(Region.MURMANSK, Region.matchByIssuer("https://edu.mso51.ru"))
+    }
+
+    @Test
+    fun monthlyAndYearlyRanksParseIndependently() {
+        val json = """
+            {
+              "personId": "p-1",
+              "rank": {
+                "averageMarkFive": 4.01,
+                "rankPlace": 11,
+                "trend": "NONE",
+                "averageMarkFive30": 4.16,
+                "rankPlace30": 6,
+                "trend30": "UP"
+              }
+            }
+        """.trimIndent()
+        val parsed = Gson().fromJson(json, RankMember::class.java)
+        assertTrue(parsed.rank.hasMonthly)
+        assertTrue(parsed.rank.hasYearly)
+        assertEquals(11, parsed.rank.place(monthly = false))
+        assertEquals(4.01, parsed.rank.average(monthly = false), 0.001)
+        assertEquals(6, parsed.rank.place(monthly = true))
+        assertEquals(4.16, parsed.rank.average(monthly = true), 0.001)
+        assertEquals("UP", parsed.rank.trendFor(monthly = true))
+
+        val yearOnly = Gson().fromJson("""{"personId":"p-2","rank":{"averageMarkFive":4.5,"rankPlace":2}}""", RankMember::class.java)
+        assertFalse(yearOnly.rank.hasMonthly)
+        assertTrue(yearOnly.rank.hasYearly)
     }
 }

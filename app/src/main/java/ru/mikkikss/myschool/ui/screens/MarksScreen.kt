@@ -141,7 +141,7 @@ fun MarksScreen(
         when (subTab) {
             0 -> MarksBySubjectTab(
                 subjects = subjects,
-                subjectRanks = subjectRanks.mapValues { it.value.rank.rankPlace },
+                subjectRanks = subjectRanks.mapValues { it.value.rank.rankPlace }.filterValues { it > 0 },
                 threshold = threshold,
                 onMarkClick = { s, g -> selectedMarkSheet = s to g },
                 onCalcClick = { target -> calcSheetTarget = target },
@@ -224,7 +224,7 @@ fun MarksScreen(
     }
 }
 
-private fun extractOrderedPeriods(subjects: List<SubjectMarks>): List<String> {
+internal fun extractOrderedPeriods(subjects: List<SubjectMarks>): List<String> {
     val map = linkedMapOf<String, String>()
     subjects.forEach { s ->
         s.periods?.forEach { p ->
@@ -235,7 +235,7 @@ private fun extractOrderedPeriods(subjects: List<SubjectMarks>): List<String> {
     return map.entries.sortedBy { it.value }.map { it.key }
 }
 
-private fun currentPeriodIndex(subjects: List<SubjectMarks>, periodTitles: List<String>): Int {
+internal fun currentPeriodIndex(subjects: List<SubjectMarks>, periodTitles: List<String>): Int {
     val today = DateUtils.today()
     subjects.forEach { s ->
         s.periods?.forEach { p ->
