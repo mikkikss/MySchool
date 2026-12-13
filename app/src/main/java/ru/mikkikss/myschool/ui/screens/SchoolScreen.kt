@@ -1,6 +1,5 @@
 package ru.mikkikss.myschool.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,7 +24,6 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -223,37 +221,6 @@ fun SchoolScreen(
                     modifier = Modifier.weight(1f),
                     onClick = { openedClassTopMonthly = false },
                 )
-            }
-        }
-
-        // Honest explanation of server-side calculation bug in MySchool
-        item {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Palette.MarkThree.copy(alpha = 0.11f),
-                border = BorderStroke(1.dp, Palette.MarkThree.copy(alpha = 0.25f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 13.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        Icons.Rounded.Info,
-                        contentDescription = null,
-                        tint = Palette.MarkThree,
-                        modifier = Modifier.padding(top = 1.dp).size(17.dp),
-                    )
-                    Text(
-                        text = "Балл в топе может отличаться от реального — это ошибка подсчёта на стороне «Моей школы» (сервер считает рейтинг не по четвертям и с задержкой). Точный балл за четверть смотри ниже в Калькуляторе.",
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
 

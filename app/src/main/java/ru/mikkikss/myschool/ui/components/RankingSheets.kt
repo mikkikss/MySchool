@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -274,7 +273,6 @@ fun ClassRankingSheet(
         monthly = monthly,
         onMonthlyChange = { monthly = it },
         errorText = if (failed) "Рейтинг сейчас недоступен" else null,
-        showServerMismatchNote = true,
         viewModel = viewModel,
         uiState = uiState,
     )
@@ -305,7 +303,6 @@ fun SubjectRankingSheet(
         monthly = monthly,
         onMonthlyChange = { monthly = it },
         errorText = errorText,
-        showServerMismatchNote = true,
         viewModel = viewModel,
         uiState = uiState,
     )
@@ -319,7 +316,6 @@ private fun RankingSheetBody(
     monthly: Boolean,
     onMonthlyChange: (Boolean) -> Unit,
     errorText: String?,
-    showServerMismatchNote: Boolean,
     viewModel: MainViewModel,
     uiState: MainUiState,
 ) {
@@ -410,38 +406,8 @@ private fun RankingSheetBody(
                                 }
                             }
 
-                            if (showServerMismatchNote) {
-                                Spacer(Modifier.height(10.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Palette.MarkThree.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, Palette.MarkThree.copy(alpha = 0.28f)),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 11.dp, vertical = 9.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Info,
-                                            contentDescription = null,
-                                            tint = Palette.MarkThree,
-                                            modifier = Modifier.padding(top = 1.dp).size(16.dp),
-                                        )
-                                        Text(
-                                            text = "Балл в рейтинге может отличаться от калькулятора — это ошибка подсчёта на сервере «Моей школы» (сервер считает его не по четвертям и с задержкой).",
-                                            fontSize = 12.sp,
-                                            lineHeight = 16.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-
                             if (hasUnnamed && list.isNotEmpty()) {
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(10.dp))
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,

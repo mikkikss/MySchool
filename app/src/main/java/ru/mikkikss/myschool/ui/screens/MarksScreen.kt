@@ -825,8 +825,10 @@ private fun QuarterCalculatorTab(
         // Per-subject quick simulation cards
         items(computed, key = { it.first.subjectId }) { (subj, period, stats) ->
             val (allGrades, avg, pred) = stats
-            val predColor = Palette.gradeColor(pred.toString())
             val extraCount = addedMap[subj.subjectId]?.size ?: 0
+            val fixedGrade = if (extraCount == 0) period.fixedValue?.takeIf { it.isNotBlank() } else null
+            val finalLabel = fixedGrade ?: pred.takeIf { it > 0 }?.let { "≈ $it" }
+            val predColor = Palette.gradeColor(fixedGrade ?: pred.toString())
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -837,7 +839,7 @@ private fun QuarterCalculatorTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -847,26 +849,54 @@ private fun QuarterCalculatorTab(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = subj.subjectName,
-                                fontSize = 15.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = "${GradeCalculator.formatAverage(avg)} • выходит $pred" +
-                                    if (extraCount > 0) " (+$extraCount)" else "",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (extraCount > 0) {
+                                Text(
+                                    text = "+$extraCount добавлено • сбросить",
+                                    fontSize = 12.sp,
+                                    color = Palette.AccentBlueSoft,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { addedMap.remove(subj.subjectId) },
+                                )
+                            }
                         }
                         Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = predColor.copy(alpha = 0.18f),
-                            modifier = Modifier.size(40.dp),
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(pred.toString(), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = predColor)
+                            if (avg > 0.0) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Text(
+                                        text = GradeCalculator.formatAverage(avg),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                            if (finalLabel != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = predColor.copy(alpha = 0.18f),
+                                ) {
+                                    Text(
+                                        text = finalLabel,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = predColor,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    )
+                                }
                             }
                         }
                     }
