@@ -129,23 +129,11 @@ class DiaryRepository(
                 }
 
                 val classRankJob = async {
-                    runCatching {
-                        api.getClassRanking(
-                            token = session.token,
-                            personId = child.contingentGuid,
-                            date = todayStr,
-                        )
-                    }.onFailure { Log.w(TAG, "classRank failed: ${it.message}") }.getOrDefault(emptyList())
+                    fetchClassRankingWithFallback(api, session.token, child.contingentGuid, today)
                 }
 
                 val subjectRankJob = async {
-                    runCatching {
-                        api.getSubjectRankings(
-                            token = session.token,
-                            personId = child.contingentGuid,
-                            date = todayStr,
-                        )
-                    }.onFailure { Log.w(TAG, "subjectRank failed: ${it.message}") }.getOrDefault(emptyList())
+                    fetchSubjectRankingWithFallback(api, session.token, child.contingentGuid, today)
                 }
 
                 val schoolInfoJob = async {
@@ -265,6 +253,44 @@ class DiaryRepository(
             }
         }
 
+    private suspend fun fetchClassRankingWithFallback(
+        api: RegionalPortalApi,
+        token: String,
+        personId: String,
+        baseDate: LocalDate,
+    ): List<RankMember> {
+        val offsets = listOf(0L, 1L, 2L, 3L, 5L, 7L)
+        for (offset in offsets) {
+            val dStr = DateUtils.formatIso(baseDate.minusDays(offset))
+            val list = runCatching {
+                api.getClassRanking(token = token, personId = personId, date = dStr)
+            }.onFailure {
+                Log.d(TAG, "classRank($dStr) skipped: ${it.message}")
+            }.getOrNull()
+            if (!list.isNullOrEmpty()) return list
+        }
+        return emptyList()
+    }
+
+    private suspend fun fetchSubjectRankingWithFallback(
+        api: RegionalPortalApi,
+        token: String,
+        personId: String,
+        baseDate: LocalDate,
+    ): List<SubjectRankItem> {
+        val offsets = listOf(0L, 1L, 2L, 3L)
+        for (offset in offsets) {
+            val dStr = DateUtils.formatIso(baseDate.minusDays(offset))
+            val list = runCatching {
+                api.getSubjectRankings(token = token, personId = personId, date = dStr)
+            }.onFailure {
+                Log.d(TAG, "subjectRank($dStr) skipped: ${it.message}")
+            }.getOrNull()
+            if (!list.isNullOrEmpty()) return list
+        }
+        return emptyList()
+    }
+
     suspend fun loadClassRankingForDate(
         session: AuthSession,
         personId: String,
@@ -277,12 +303,16 @@ class DiaryRepository(
             return@withContext Result.success(list)
         }
         runCatching {
-            val list = ApiClientFactory.regional(session.region).getClassRanking(
+            val targetDate = DateUtils.parseIsoDate(dateIso) ?: DateUtils.today()
+            val list = fetchClassRankingWithFallback(
+                api = ApiClientFactory.regional(session.region),
                 token = session.token,
                 personId = personId,
-                date = dateIso,
+                baseDate = targetDate,
             )
-            quarterRankingCache[dateIso] = list
+            if (list.isNotEmpty()) {
+                quarterRankingCache[dateIso] = list
+            }
             list
         }
     }
@@ -297,13 +327,22 @@ class DiaryRepository(
             return@withContext Result.success(DemoData.buildSnapshot(session.region).classRanking)
         }
         runCatching {
-            ApiClientFactory.regional(session.region).getRankingForSubject(
-                token = session.token,
-                personId = personId,
-                classUnitId = classUnitId,
-                date = DateUtils.formatIso(DateUtils.today()),
-                subjectId = subjectId,
-            )
+            val api = ApiClientFactory.regional(session.region)
+            val today = DateUtils.today()
+            for (offset in listOf(0L, 1L, 2L, 3L)) {
+                val dStr = DateUtils.formatIso(today.minusDays(offset))
+                val res = runCatching {
+                    api.getRankingForSubject(
+                        token = session.token,
+                        personId = personId,
+                        classUnitId = classUnitId,
+                        date = dStr,
+                        subjectId = subjectId,
+                    )
+                }.getOrNull()
+                if (!res.isNullOrEmpty()) return@runCatching res
+            }
+            emptyList()
         }
     }
 

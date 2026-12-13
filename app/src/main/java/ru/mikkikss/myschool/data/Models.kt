@@ -245,13 +245,22 @@ data class LessonHomeworkItem(
 )
 
 data class TeacherInfo(
-    @SerializedName("first_name") val firstName: String = "",
-    @SerializedName("last_name") val lastName: String = "",
-    @SerializedName("middle_name") val middleName: String = "",
+    @SerializedName("first_name") val firstName: String? = null,
+    @SerializedName("last_name") val lastName: String? = null,
+    @SerializedName("middle_name") val middleName: String? = null,
     @SerializedName("subject_names") val subjectNames: List<String>? = null,
 ) {
     val fullName: String
-        get() = listOf(lastName, firstName, middleName).filter { it.isNotBlank() }.joinToString(" ")
+        get() = listOfNotNull(lastName, firstName, middleName)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+
+    val initials: String
+        get() = buildString {
+            firstName?.trim()?.firstOrNull()?.let { append(it.uppercaseChar()) }
+            lastName?.trim()?.firstOrNull()?.let { append(it.uppercaseChar()) }
+        }.ifBlank { "У" }
 }
 
 // --- Rankings ---
@@ -271,22 +280,22 @@ data class SubjectRankItem(
 data class RankInfo(
     @SerializedName("averageMarkFive") val averageMarkFive: Double = 0.0,
     @SerializedName("rankPlace") val rankPlace: Int = 0,
-    @SerializedName("rankStatus") val rankStatus: String = "",
-    @SerializedName("trend") val trend: String = "",
+    @SerializedName("rankStatus") val rankStatus: String? = null,
+    @SerializedName("trend") val trend: String? = null,
 )
 
 // --- School & Classmates & Avatars ---
 
 data class SchoolDetails(
     @SerializedName("id") val id: Long = 0L,
-    @SerializedName("name") val name: String = "",
+    @SerializedName("name") val name: String? = null,
     @SerializedName("phone") val phone: String? = null,
     @SerializedName("email") val email: String? = null,
     @SerializedName("website_link") val websiteLink: String? = null,
     @SerializedName("address") val address: SchoolAddress? = null,
-    @SerializedName("principal") val principal: TeacherInfo? = null,
-    @SerializedName("classroom_teachers") val classroomTeachers: List<TeacherInfo> = emptyList(),
-    @SerializedName("teachers") val teachers: List<TeacherInfo> = emptyList(),
+    @SerializedName("principal") val principal: String? = null,
+    @SerializedName("classroom_teachers") val classroomTeachers: List<TeacherInfo>? = null,
+    @SerializedName("teachers") val teachers: List<TeacherInfo>? = null,
 )
 
 data class SchoolAddress(

@@ -1,19 +1,24 @@
 package ru.mikkikss.myschool.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,18 +26,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FamilyRestroom
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SupervisorAccount
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -46,15 +57,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import coil.compose.AsyncImage
+import ru.mikkikss.myschool.data.TeacherInfo
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
+import ru.mikkikss.myschool.ui.components.RankingMemberRow
 import ru.mikkikss.myschool.ui.theme.Palette
 
-private enum class ProfileSheet { PERSONAL, SCHOOL, CLASS_REPS, SWITCH_CHILD, ABOUT }
+private enum class ProfileSheet { PERSONAL, REPRESENTATIVES, CLASS, TEACHERS, SCHOOL, SWITCH_CHILD, ABOUT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -174,25 +190,52 @@ fun ProfileScreen(
             }
         }
 
-        // Menu Group 1
+        // Group 1: Personal & Representatives
         ProfileGroupCard {
-            ProfileMenuRow("Личные данные", Icons.Rounded.Person, Color(0xFF4F8BFF)) {
+            ProfileMenuRow("Личные данные", null, Icons.Rounded.Person, Color(0xFF4F8BFF)) {
                 openedSheet = ProfileSheet.PERSONAL
             }
-            ProfileMenuRow("Класс и представители", Icons.Rounded.Group, Color(0xFF28B8A5)) {
-                openedSheet = ProfileSheet.CLASS_REPS
+            ProfileMenuRow(
+                title = "Представители",
+                badge = child.representatives.size.takeIf { it > 0 }?.toString(),
+                icon = Icons.Rounded.FamilyRestroom,
+                tint = Color(0xFFE05A7A),
+            ) {
+                openedSheet = ProfileSheet.REPRESENTATIVES
             }
-            ProfileMenuRow("Школа и учителя", Icons.Rounded.School, Color(0xFF8B7CFF)) {
+        }
+
+        // Group 2: Class, Teachers & School (clearly separated!)
+        val classCount = uiState.snapshot?.classRanking?.size?.takeIf { it > 0 }
+        val teachersCount = uiState.snapshot?.schoolDetails?.teachers?.size?.takeIf { it > 0 }
+        ProfileGroupCard {
+            ProfileMenuRow(
+                title = if (child.className.isNotBlank()) "Класс ${child.className}" else "Класс",
+                badge = classCount?.let { "$it уч." },
+                icon = Icons.Rounded.Group,
+                tint = Color(0xFF28B8A5),
+            ) {
+                openedSheet = ProfileSheet.CLASS
+            }
+            ProfileMenuRow(
+                title = "Учителя",
+                badge = teachersCount?.toString(),
+                icon = Icons.Rounded.SupervisorAccount,
+                tint = Color(0xFFF5A623),
+            ) {
+                openedSheet = ProfileSheet.TEACHERS
+            }
+            ProfileMenuRow("Школа", null, Icons.Rounded.School, Color(0xFF8B7CFF)) {
                 openedSheet = ProfileSheet.SCHOOL
             }
         }
 
-        // Menu Group 2
+        // Group 3: App settings & About
         ProfileGroupCard {
-            ProfileMenuRow("Настройки", Icons.Rounded.Settings, Palette.AccentBlueSoft) {
+            ProfileMenuRow("Настройки", null, Icons.Rounded.Settings, Palette.AccentBlueSoft) {
                 viewModel.setSettingsVisible(true)
             }
-            ProfileMenuRow("О приложении", Icons.Rounded.Info, Color(0xFF4DA3FF)) {
+            ProfileMenuRow("О приложении", null, Icons.Rounded.Info, Color(0xFF4DA3FF)) {
                 openedSheet = ProfileSheet.ABOUT
             }
         }
@@ -204,131 +247,423 @@ fun ProfileScreen(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             when (sheet) {
-                ProfileSheet.PERSONAL -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("Личные данные", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        InfoCard {
-                            InfoLine("ФИО", child.fullName)
-                            if (child.birthDate.isNotBlank()) InfoLine("Дата рождения", child.birthDate)
-                            if (child.className.isNotBlank()) InfoLine("Класс", child.className)
-                            if (!child.phone.isNullOrBlank()) InfoLine("Телефон", child.phone)
-                            if (!child.email.isNullOrBlank()) InfoLine("Email", child.email)
-                            if (!child.snils.isNullOrBlank()) InfoLine("СНИЛС", child.snils)
-                            uiState.session?.region?.let { InfoLine("Регион", "${it.title} (${it.code})") }
-                        }
+                ProfileSheet.PERSONAL -> PersonalDataSheet(uiState)
+                ProfileSheet.REPRESENTATIVES -> RepresentativesSheet(uiState)
+                ProfileSheet.CLASS -> ClassSheet(uiState, viewModel)
+                ProfileSheet.TEACHERS -> TeachersSheet(uiState)
+                ProfileSheet.SCHOOL -> SchoolInfoSheet(uiState)
+                ProfileSheet.SWITCH_CHILD -> SwitchChildSheet(uiState, viewModel) { openedSheet = null }
+                ProfileSheet.ABOUT -> AboutSectionContent()
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonalDataSheet(uiState: MainUiState) {
+    val child = uiState.activeChild ?: return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Личные данные", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        InfoCard {
+            InfoLine("ФИО", child.fullName)
+            if (child.birthDate.isNotBlank()) InfoLine("Дата рождения", child.birthDate)
+            if (child.className.isNotBlank()) InfoLine("Класс", child.className)
+            if (!child.phone.isNullOrBlank()) InfoLine("Телефон", child.phone)
+            if (!child.email.isNullOrBlank()) InfoLine("Email", child.email)
+            if (!child.snils.isNullOrBlank()) InfoLine("СНИЛС", child.snils)
+            uiState.session?.region?.let { InfoLine("Регион", "${it.title} (${it.code})") }
+        }
+    }
+}
+
+@Composable
+private fun RepresentativesSheet(uiState: MainUiState) {
+    val reps = uiState.activeChild?.representatives.orEmpty()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Представители", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        if (reps.isEmpty()) {
+            InfoCard {
+                Text("Нет данных о представителях", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            reps.forEach { rep ->
+                InfoCard {
+                    Text(rep.fullName, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    if (!rep.phone.isNullOrBlank()) InfoLine("Телефон", rep.phone)
+                    if (!rep.email.isNullOrBlank()) InfoLine("Email", rep.email)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClassSheet(
+    uiState: MainUiState,
+    viewModel: MainViewModel,
+) {
+    val child = uiState.activeChild ?: return
+    val school = uiState.snapshot?.schoolDetails
+    val classTeachers = school?.classroomTeachers.orEmpty().filter { it.fullName.isNotBlank() }
+    val rankingMembers = remember(uiState.snapshot?.classRanking) {
+        uiState.snapshot?.classRanking.orEmpty().sortedBy { it.rank.rankPlace }
+    }
+    val serverClassmates = remember(uiState.snapshot?.classmates) {
+        uiState.snapshot?.classmates.orEmpty().filter { !it.user?.shortName.isNullOrBlank() }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 640.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                Text(
+                    text = if (child.className.isNotBlank()) "Класс ${child.className}" else "Мой класс",
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                val sub = buildString {
+                    val schoolName = school?.name?.takeIf { it.isNotBlank() } ?: child.school?.shortName
+                    if (!schoolName.isNullOrBlank()) append(schoolName)
+                    if (rankingMembers.isNotEmpty()) {
+                        if (isNotEmpty()) append(" • ")
+                        append("${rankingMembers.size} учеников")
                     }
                 }
-                ProfileSheet.CLASS_REPS -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("Класс ${child.className}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        val ct = uiState.snapshot?.schoolDetails?.classroomTeachers.orEmpty()
-                        if (ct.isNotEmpty()) {
-                            InfoCard {
-                                Text("Классный руководитель", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                ct.forEach { Text(it.fullName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
-                            }
-                        }
-                        if (child.representatives.isNotEmpty()) {
-                            InfoCard {
-                                Text("Представители", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                child.representatives.forEach { rep ->
-                                    Text(rep.fullName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                    if (!rep.phone.isNullOrBlank()) {
-                                        Text(rep.phone, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                if (sub.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                ProfileSheet.SCHOOL -> {
-                    val school = uiState.snapshot?.schoolDetails
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(school?.name?.ifBlank { child.school?.name } ?: "Школа", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                        InfoCard {
-                            school?.address?.address?.takeIf { it.isNotBlank() }?.let { InfoLine("Адрес", it) }
-                            school?.phone?.takeIf { it.isNotBlank() }?.let { InfoLine("Телефон", it) }
-                            school?.principal?.fullName?.takeIf { it.isNotBlank() }?.let { InfoLine("Директор", it) }
-                        }
-                        val teachers = school?.teachers.orEmpty()
-                        if (teachers.isNotEmpty()) {
-                            Text("Учителя", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            InfoCard {
-                                teachers.forEachIndexed { i, t ->
-                                    Column {
-                                        Text(t.fullName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                        val subjs = t.subjectNames.orEmpty().joinToString(", ")
-                                        if (subjs.isNotBlank()) {
-                                            Text(subjs, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    if (i != teachers.lastIndex) {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                ProfileSheet.SWITCH_CHILD -> {
-                    val children = uiState.snapshot?.profile?.children.orEmpty()
-                    val activeIdx = uiState.session?.childIndex ?: 0
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("Профиль ученика", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        children.forEachIndexed { idx, c ->
-                            Card(
-                                onClick = {
-                                    viewModel.switchChild(idx)
-                                    openedSheet = null
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            }
+        }
+
+        if (classTeachers.isNotEmpty()) {
+            item {
+                InfoCard {
+                    Text("Классный руководитель", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    classTeachers.forEach { t ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Palette.AccentBlue.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Column {
-                                        Text(c.displayName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                        Text(c.className.ifBlank { "Ученик" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    if (idx == activeIdx) {
-                                        Icon(Icons.Rounded.CheckCircle, null, tint = Palette.AccentBlue)
-                                    }
-                                }
+                                Text(t.initials, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Palette.AccentBlueSoft)
                             }
+                            Spacer(Modifier.width(12.dp))
+                            Text(t.fullName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-                ProfileSheet.ABOUT -> {
-                    AboutSectionContent()
+            }
+        }
+
+        if (rankingMembers.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "СОСТАВ КЛАССА (${rankingMembers.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            items(rankingMembers, key = { it.personId }) { m ->
+                RankingMemberRow(member = m, viewModel = viewModel, uiState = uiState)
+            }
+        } else if (serverClassmates.isNotEmpty()) {
+            item {
+                Text(
+                    text = "ОДНОКЛАССНИКИ (${serverClassmates.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            items(serverClassmates) { c ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Text(
+                        text = c.user?.shortName.orEmpty(),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        } else {
+            item {
+                InfoCard {
+                    Text(
+                        text = "Список одноклассников появится после обновления рейтинга класса",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeachersSheet(uiState: MainUiState) {
+    val school = uiState.snapshot?.schoolDetails
+    val classTeachers = school?.classroomTeachers.orEmpty().filter { it.fullName.isNotBlank() }
+    val allTeachers = remember(school) {
+        school?.teachers.orEmpty()
+            .filter { it.fullName.isNotBlank() }
+            .sortedBy { it.fullName }
+    }
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(allTeachers, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) allTeachers
+        else allTeachers.filter { t ->
+            t.fullName.lowercase().contains(q) ||
+                t.subjectNames.orEmpty().any { it.lowercase().contains(q) }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 640.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                Text("Учителя", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                if (allTeachers.isNotEmpty()) {
+                    Text(
+                        text = "Всего преподавателей: ${allTeachers.size}",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (classTeachers.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Palette.AccentBlue.copy(alpha = 0.14f)),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(shape = RoundedCornerShape(7.dp), color = Palette.AccentBlue) {
+                            Text(
+                                text = "Классный руководитель",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        classTeachers.forEach { t ->
+                            Text(t.fullName, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (allTeachers.size > 5) {
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Поиск учителя или предмета...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, null)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                InfoCard {
+                    Text(
+                        text = if (allTeachers.isEmpty()) "Сервер не вернул список учителей — попробуй нажать обновить (↻) вверху экрана"
+                        else "По запросу «$query» никого не найдено",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            items(filtered, key = { "${it.fullName}_${it.subjectNames?.joinToString()}" }) { teacher ->
+                TeacherCard(teacher)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeacherCard(teacher: TeacherInfo) {
+    val subjects = teacher.subjectNames.orEmpty().filter { it.isNotBlank() }.distinct()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFF5A623).copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = teacher.initials,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFF5A623),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = teacher.fullName,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (subjects.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subjects.joinToString(" • "),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SchoolInfoSheet(uiState: MainUiState) {
+    val context = LocalContext.current
+    val child = uiState.activeChild
+    val school = uiState.snapshot?.schoolDetails
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = school?.name?.takeIf { it.isNotBlank() } ?: child?.school?.name ?: "Школа",
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        InfoCard {
+            school?.principal?.takeIf { it.isNotBlank() }?.let { InfoLine("Директор", it) }
+            school?.address?.address?.takeIf { it.isNotBlank() }?.let { InfoLine("Адрес", it) }
+            school?.address?.district?.takeIf { it.isNotBlank() }?.let { InfoLine("Район", it) }
+            school?.phone?.takeIf { it.isNotBlank() }?.let { InfoLine("Телефон", it) }
+            school?.email?.takeIf { it.isNotBlank() }?.let { InfoLine("Email", it) }
+            school?.websiteLink?.takeIf { it.isNotBlank() }?.let { site ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val url = if (site.startsWith("http")) site else "https://$site"
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                        }
+                ) {
+                    Text("Сайт", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(site, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.AccentBlueSoft)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchChildSheet(
+    uiState: MainUiState,
+    viewModel: MainViewModel,
+    onDone: () -> Unit,
+) {
+    val children = uiState.snapshot?.profile?.children.orEmpty()
+    val activeIdx = uiState.session?.childIndex ?: 0
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Профиль ученика", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        children.forEachIndexed { idx, c ->
+            Card(
+                onClick = {
+                    viewModel.switchChild(idx)
+                    onDone()
+                },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(c.displayName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(c.className.ifBlank { "Ученик" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (idx == activeIdx) {
+                        Icon(Icons.Rounded.CheckCircle, null, tint = Palette.AccentBlue)
+                    }
                 }
             }
         }
@@ -351,6 +686,7 @@ private fun ProfileGroupCard(content: @Composable () -> Unit) {
 @Composable
 private fun ProfileMenuRow(
     title: String,
+    badge: String?,
     icon: ImageVector,
     tint: Color,
     onClick: () -> Unit,
@@ -374,13 +710,35 @@ private fun ProfileMenuRow(
                 Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(14.dp))
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Icon(
-            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!badge.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = badge,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            )
+        }
     }
 }
 

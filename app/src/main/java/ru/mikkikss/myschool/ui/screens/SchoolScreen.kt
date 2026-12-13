@@ -236,8 +236,10 @@ fun SchoolScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     rowPanels.forEach { panel ->
-                        val ranking = panel.queryDate?.let { uiState.quarterRankings[it] }
-                        val failed = panel.queryDate != null && panel.queryDate in uiState.quarterRankingFailed
+                        val rawRanking = panel.queryDate?.let { uiState.quarterRankings[it] }
+                        val ranking = rawRanking?.takeIf { it.isNotEmpty() }
+                            ?: if (panel.isCurrent || panel.isYear) uiState.snapshot?.classRanking?.takeIf { it.isNotEmpty() } else null
+                        val failed = panel.queryDate != null && (panel.queryDate in uiState.quarterRankingFailed || (rawRanking != null && rawRanking.isEmpty()))
                         val me = ranking?.firstOrNull { it.personId == myPersonId }
                         QuarterTopCard(
                             panel = panel,

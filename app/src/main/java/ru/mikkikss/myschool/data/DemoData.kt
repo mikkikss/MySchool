@@ -253,7 +253,7 @@ object DemoData {
             name = "МБОУ «Лицей №14»",
             phone = "+7 (843) 000-14-14",
             address = SchoolAddress(address = "ул. Академическая, д. 14"),
-            principal = TeacherInfo("Елена", "Морозова", "Викторовна"),
+            principal = "Морозова Елена Викторовна",
             classroomTeachers = listOf(TeacherInfo("Ольга", "Волкова", "Сергеевна")),
             teachers = listOf(
                 TeacherInfo("Ольга", "Волкова", "Сергеевна", listOf("Алгебра", "Геометрия")),

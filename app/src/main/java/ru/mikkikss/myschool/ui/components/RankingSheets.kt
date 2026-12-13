@@ -148,7 +148,7 @@ fun RankingMemberRow(
 
             Spacer(Modifier.width(8.dp))
 
-            when (member.rank.trend.lowercase(Locale.ROOT)) {
+            when (member.rank.trend?.lowercase(Locale.ROOT)) {
                 "up" -> Icon(
                     Icons.AutoMirrored.Rounded.TrendingUp,
                     contentDescription = null,
@@ -251,7 +251,10 @@ fun ClassRankingSheet(
         if (!queryDate.isNullOrBlank()) viewModel.fetchQuarterRanking(queryDate)
     }
 
-    val members = if (queryDate != null) uiState.quarterRankings[queryDate] else uiState.snapshot?.classRanking
+    val members = if (queryDate != null) {
+        uiState.quarterRankings[queryDate]?.takeIf { it.isNotEmpty() }
+            ?: uiState.quarterRankings[queryDate]
+    } else uiState.snapshot?.classRanking
     val failed = queryDate != null && queryDate in uiState.quarterRankingFailed
     val sorted = remember(members) { members?.sortedBy { it.rank.rankPlace } }
 
