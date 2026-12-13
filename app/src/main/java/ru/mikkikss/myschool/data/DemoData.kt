@@ -1,0 +1,310 @@
+package ru.mikkikss.myschool.data
+
+import java.time.LocalDate
+
+/**
+ * Self-contained realistic offline Demo dataset so anyone can explore the entire app without logging in.
+ */
+object DemoData {
+    private const val ME_ID = "demo-student-0001"
+
+    fun buildSnapshot(region: Region): AppSnapshot {
+        val today = DateUtils.today()
+        val monday = DateUtils.mondayOf(today)
+        val tomorrow = today.plusDays(1)
+        val dayAfter = today.plusDays(2)
+
+        val child = StudentProfile(
+            studentId = 1001L,
+            contingentGuid = ME_ID,
+            firstName = "Артём",
+            lastName = "Соколов",
+            middleName = "Дмитриевич",
+            birthDate = "2011-05-14",
+            className = "9А",
+            classUnitId = 5001L,
+            email = "demo@myschool.local",
+            school = SchoolSummary(
+                id = 77L,
+                name = "МБОУ «Лицей №14»",
+                shortName = "Лицей №14",
+            ),
+            representatives = listOf(
+                Representative("Дмитрий", "Соколов", "Андреевич", phone = "+7 (900) 000-00-01")
+            ),
+        )
+
+        val events = buildList {
+            for (dOffset in 0..4) {
+                val d = monday.plusDays(dOffset.toLong())
+                val ds = DateUtils.formatIso(d)
+                add(
+                    ScheduleEvent(
+                        id = 100L + dOffset * 10 + 1,
+                        subjectId = 1L,
+                        subjectName = "Алгебра",
+                        startAt = "${ds}T08:15:00",
+                        finishAt = "${ds}T08:55:00",
+                        roomNumber = "314",
+                        source = "PLAN",
+                        homework = EventHomeworkSummary(
+                            descriptions = listOf("Подготовиться к проверочной по уравнениям и задачам")
+                        ),
+                        marks = if (d == today) listOf(EventMark(901L, "5", 2, controlFormName = "Контрольная работа")) else emptyList()
+                    )
+                )
+                add(
+                    ScheduleEvent(
+                        id = 100L + dOffset * 10 + 2,
+                        subjectId = 2L,
+                        subjectName = "Физика",
+                        startAt = "${ds}T09:05:00",
+                        finishAt = "${ds}T09:45:00",
+                        roomNumber = "204",
+                        source = "PLAN",
+                        homework = EventHomeworkSummary(
+                            descriptions = listOf("Колебательное движение и его характеристики"),
+                            materials = EventMaterialsCounter(countExecute = 1, countLearn = 0)
+                        )
+                    )
+                )
+                add(
+                    ScheduleEvent(
+                        id = 100L + dOffset * 10 + 3,
+                        subjectId = 3L,
+                        subjectName = "Информатика",
+                        startAt = "${ds}T10:00:00",
+                        finishAt = "${ds}T10:40:00",
+                        roomNumber = "412",
+                        source = "PLAN",
+                        homework = EventHomeworkSummary(
+                            descriptions = listOf("Написать программу сортировки массива на Python")
+                        ),
+                        marks = if (d == today) listOf(EventMark(902L, "5", 1, controlFormName = "Практическая работа")) else emptyList()
+                    )
+                )
+                add(
+                    ScheduleEvent(
+                        id = 100L + dOffset * 10 + 4,
+                        subjectId = 4L,
+                        subjectName = "Русский язык",
+                        startAt = "${ds}T10:55:00",
+                        finishAt = "${ds}T11:35:00",
+                        roomNumber = "118",
+                        source = "PLAN",
+                        homework = EventHomeworkSummary(
+                            descriptions = listOf("Упр. 184, повторить сложноподчинённые предложения")
+                        )
+                    )
+                )
+            }
+        }
+
+        val q1Start = "${today.year}-09-01"
+        val q1End = "${today.year}-10-25"
+        val q2Start = "${today.year}-11-05"
+        val q2End = "${today.year}-12-28"
+
+        val subjects = listOf(
+            SubjectMarks(
+                subjectId = 3L,
+                subjectName = "Информатика",
+                average = "4.83",
+                averageByAll = "4.88",
+                dynamic = "UP",
+                periods = listOf(
+                    SubjectPeriod("1 четверть", q1Start, q1End, "5.00", "5", "UP", listOf(
+                        GradeItem(11, "5", 1, q1Start, "Практическая"),
+                        GradeItem(12, "5", 2, q1End, "Контрольная"),
+                    )),
+                    SubjectPeriod("2 четверть", q2Start, q2End, "4.83", null, "UP", listOf(
+                        GradeItem(13, "5", 2, DateUtils.formatIso(today.minusDays(5)), "Проект"),
+                        GradeItem(14, "4", 1, DateUtils.formatIso(today.minusDays(3)), "Опрос"),
+                        GradeItem(15, "5", 2, DateUtils.formatIso(today), "Практическая работа"),
+                    )),
+                )
+            ),
+            SubjectMarks(
+                subjectId = 2L,
+                subjectName = "Физика",
+                average = "4.50",
+                averageByAll = "4.40",
+                dynamic = "UP",
+                periods = listOf(
+                    SubjectPeriod("1 четверть", q1Start, q1End, "4.30", "4", "STABLE", listOf(
+                        GradeItem(21, "4", 1, q1Start, "Ответ у доски"),
+                        GradeItem(22, "5", 1, q1End, "Лабораторная"),
+                    )),
+                    SubjectPeriod("2 четверть", q2Start, q2End, "4.50", null, "UP", listOf(
+                        GradeItem(23, "4", 1, DateUtils.formatIso(today.minusDays(6)), "Домашнее задание"),
+                        GradeItem(24, "5", 2, DateUtils.formatIso(today.minusDays(2)), "Лабораторная работа"),
+                        GradeItem(25, "4", 1, DateUtils.formatIso(today.minusDays(1)), "Тест"),
+                    )),
+                )
+            ),
+            SubjectMarks(
+                subjectId = 1L,
+                subjectName = "Алгебра",
+                average = "4.60",
+                averageByAll = "4.55",
+                dynamic = "UP",
+                periods = listOf(
+                    SubjectPeriod("1 четверть", q1Start, q1End, "4.50", "5", "STABLE", listOf(
+                        GradeItem(31, "5", 1, q1Start, "Самостоятельная"),
+                        GradeItem(32, "4", 1, q1End, "Опрос"),
+                    )),
+                    SubjectPeriod("2 четверть", q2Start, q2End, "4.60", null, "UP", listOf(
+                        GradeItem(33, "4", 1, DateUtils.formatIso(today.minusDays(8)), "Самостоятельная"),
+                        GradeItem(34, "5", 2, DateUtils.formatIso(today.minusDays(4)), "Контрольная"),
+                        GradeItem(35, "4", 1, DateUtils.formatIso(today.minusDays(1)), "Домашнее задание"),
+                        GradeItem(36, "5", 1, DateUtils.formatIso(today), "Ответ у доски"),
+                    )),
+                )
+            ),
+            SubjectMarks(
+                subjectId = 4L,
+                subjectName = "Русский язык",
+                average = "4.25",
+                averageByAll = "4.20",
+                dynamic = "STABLE",
+                periods = listOf(
+                    SubjectPeriod("1 четверть", q1Start, q1End, "4.15", "4", "STABLE", listOf(
+                        GradeItem(41, "4", 1, q1Start, "Диктант"),
+                    )),
+                    SubjectPeriod("2 четверть", q2Start, q2End, "4.25", null, "STABLE", listOf(
+                        GradeItem(42, "4", 2, DateUtils.formatIso(today.minusDays(7)), "Сочинение"),
+                        GradeItem(43, "5", 1, DateUtils.formatIso(today.minusDays(3)), "Карточка"),
+                        GradeItem(44, "4", 1, DateUtils.formatIso(today.minusDays(1)), "Упражнение"),
+                    )),
+                )
+            ),
+        )
+
+        val dateMarks = listOf(
+            DateMark(15, "5", 2, 3L, "Информатика", "Практическая работа", "Отличное решение!", DateUtils.formatIso(today)),
+            DateMark(36, "5", 1, 1L, "Алгебра", "Ответ у доски", null, DateUtils.formatIso(today)),
+            DateMark(25, "4", 1, 2L, "Физика", "Кратковременный тест", null, DateUtils.formatIso(today.minusDays(1))),
+            DateMark(44, "4", 1, 4L, "Русский язык", "Учебное упражнение", null, DateUtils.formatIso(today.minusDays(1))),
+            DateMark(24, "5", 2, 2L, "Физика", "Лабораторная работа", "Точные расчёты", DateUtils.formatIso(today.minusDays(2))),
+        )
+
+        val homeworks = listOf(
+            HomeworkItem(
+                homeworkEntryId = 501,
+                homeworkEntryStudentId = 501,
+                subjectId = 2L,
+                subjectName = "Физика",
+                date = DateUtils.formatIso(tomorrow),
+                description = "Колебательное движение и его характеристики",
+                createdAt = "${DateUtils.formatIso(today.minusDays(3))}T10:38:00",
+                updatedAt = "${DateUtils.formatIso(today.minusDays(3))}T10:38:00",
+                isDone = false,
+                materials = listOf(
+                    HomeworkMaterial(
+                        title = "Закон сохранения механической энергии",
+                        type = "test_spec_binding",
+                        typeName = "Кратковременный тест",
+                        actionName = "Пройти",
+                        description = "Демо-тест МЭШ по теме «Механические колебания»",
+                        uuid = "demo-test-1",
+                        urls = listOf("https://uchebnik.mos.ru/")
+                    )
+                )
+            ),
+            HomeworkItem(
+                homeworkEntryId = 502,
+                homeworkEntryStudentId = 502,
+                subjectId = 1L,
+                subjectName = "Алгебра",
+                date = DateUtils.formatIso(tomorrow),
+                description = "Подготовиться к проверочной по уравнениям и задачам",
+                createdAt = "${DateUtils.formatIso(today.minusDays(2))}T12:10:00",
+                isDone = true,
+            ),
+            HomeworkItem(
+                homeworkEntryId = 503,
+                homeworkEntryStudentId = 503,
+                subjectId = 3L,
+                subjectName = "Информатика",
+                date = DateUtils.formatIso(dayAfter),
+                description = "Написать программу сортировки массива на Python",
+                createdAt = "${DateUtils.formatIso(today)}T09:15:00",
+                isDone = false,
+            ),
+        )
+
+        val ranking = listOf(
+            RankMember("demo-peer-3e14", null, RankInfo(4.86, 1, "active", "up")),
+            RankMember(ME_ID, null, RankInfo(4.62, 2, "active", "up")),
+            RankMember("demo-peer-6f73", null, RankInfo(4.45, 3, "active", "stable")),
+            RankMember("demo-peer-c59b", null, RankInfo(4.21, 4, "active", "down")),
+            RankMember("demo-peer-2325", null, RankInfo(3.98, 5, "active", "stable")),
+        )
+
+        val subjectRankings = listOf(
+            SubjectRankItem(3L, "Информатика", RankInfo(4.83, 1, "active", "up")),
+            SubjectRankItem(1L, "Алгебра", RankInfo(4.60, 2, "active", "up")),
+            SubjectRankItem(2L, "Физика", RankInfo(4.50, 3, "active", "up")),
+            SubjectRankItem(4L, "Русский язык", RankInfo(4.25, 5, "active", "stable")),
+        )
+
+        val schoolDetails = SchoolDetails(
+            id = 77L,
+            name = "МБОУ «Лицей №14»",
+            phone = "+7 (843) 000-14-14",
+            address = SchoolAddress(address = "ул. Академическая, д. 14"),
+            principal = TeacherInfo("Елена", "Морозова", "Викторовна"),
+            classroomTeachers = listOf(TeacherInfo("Ольга", "Волкова", "Сергеевна")),
+            teachers = listOf(
+                TeacherInfo("Ольга", "Волкова", "Сергеевна", listOf("Алгебра", "Геометрия")),
+                TeacherInfo("Игорь", "Смирнов", "Павлович", listOf("Физика")),
+                TeacherInfo("Мария", "Кузнецова", "Олеговна", listOf("Информатика")),
+            )
+        )
+
+        return AppSnapshot(
+            regionId = region.id,
+            syncedAtMs = System.currentTimeMillis(),
+            profile = ProfilePayload(
+                profile = AccountOwner(1001L, child.firstName, child.lastName, child.middleName),
+                children = listOf(child)
+            ),
+            weekEvents = events,
+            marksByDate = dateMarks,
+            subjectMarks = subjects,
+            homeworks = homeworks,
+            classRanking = ranking,
+            subjectRanking = subjectRankings,
+            schoolDetails = schoolDetails,
+        )
+    }
+
+    fun demoLessonDetails(lessonId: Long): LessonDetails = LessonDetails(
+        id = lessonId,
+        subjectId = 2L,
+        subjectName = "Физика",
+        date = DateUtils.formatIso(LocalDate.now()),
+        beginTime = "09:05",
+        endTime = "09:45",
+        roomNumber = "204",
+        teacher = TeacherInfo("Игорь", "Смирнов", "Павлович"),
+        marks = listOf(EventMark(901L, "5", 2, controlFormName = "Лабораторная работа")),
+        lessonHomeworks = listOf(
+            LessonHomeworkItem(
+                homeworkEntryId = 501,
+                homeworkEntryStudentId = 501,
+                homework = "Колебательное движение и его характеристики",
+                additionalMaterials = listOf(
+                    HomeworkMaterial(
+                        title = "Закон сохранения механической энергии",
+                        type = "test_spec_binding",
+                        typeName = "Кратковременный тест",
+                        actionName = "Пройти",
+                        uuid = "demo-test-1",
+                        urls = listOf("https://uchebnik.mos.ru/")
+                    )
+                )
+            )
+        )
+    )
+}

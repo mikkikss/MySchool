@@ -1,0 +1,162 @@
+package ru.mikkikss.myschool.data
+
+import android.content.Context
+import androidx.core.content.edit
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import java.io.File
+
+enum class ThemeMode { SYSTEM, DARK, LIGHT }
+
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val amoledBlack: Boolean = false,
+    val dynamicColor: Boolean = false,
+    val showLessonNumbers: Boolean = true,
+    val showBreaks: Boolean = true,
+    val roundingThreshold: Float = 0.55f,
+    val notificationsEnabled: Boolean = true,
+    val notifyIntervalMinutes: Int = 15,
+    val notifyWifiOnly: Boolean = false,
+)
+
+data class AuthSession(
+    val regionId: String,
+    val token: String,
+    val isDemo: Boolean = false,
+    val childIndex: Int = 0,
+) {
+    val region: Region get() = Region.byId(regionId)
+}
+
+class LocalStore(context: Context) {
+    private val appContext = context.applicationContext
+    private val authPrefs = appContext.getSharedPreferences("myschool_auth", Context.MODE_PRIVATE)
+    private val settingsPrefs = appContext.getSharedPreferences("myschool_settings", Context.MODE_PRIVATE)
+    private val snapshotFile = File(appContext.filesDir, "diary_snapshot_v1.json")
+    private val gson = Gson()
+
+    // --- Auth session ---
+
+    fun getSession(): AuthSession? {
+        val token = authPrefs.getString("token", null)
+        if (token.isNullOrBlank()) return null
+        return AuthSession(
+            regionId = authPrefs.getString("region_id", Region.TATARSTAN.id) ?: Region.TATARSTAN.id,
+            token = token,
+            isDemo = authPrefs.getBoolean("is_demo", false),
+            childIndex = authPrefs.getInt("child_index", 0),
+        )
+    }
+
+    fun saveSession(session: AuthSession) {
+        authPrefs.edit {
+            putString("region_id", session.regionId)
+            putString("token", session.token)
+            putBoolean("is_demo", session.isDemo)
+            putInt("child_index", session.childIndex)
+        }
+    }
+
+    fun saveChildIndex(index: Int) {
+        authPrefs.edit { putInt("child_index", index) }
+    }
+
+    fun savePendingOAuth(regionId: String, state: String) {
+        authPrefs.edit {
+            putString("pending_region_id", regionId)
+            putString("pending_state", state)
+        }
+    }
+
+    fun getPendingRegion(): Region = Region.byId(authPrefs.getString("pending_region_id", null))
+    fun getPendingState(): String = authPrefs.getString("pending_state", "") ?: ""
+
+    fun clearSession() {
+        authPrefs.edit { clear() }
+        runCatching { if (snapshotFile.exists()) snapshotFile.delete() }
+    }
+
+    // --- Offline snapshot cache ---
+
+    fun saveSnapshot(snapshot: AppSnapshot) {
+        runCatching {
+            val tmp = File(appContext.filesDir, "diary_snapshot_v1.tmp")
+            tmp.writeText(gson.toJson(snapshot), Charsets.UTF_8)
+            tmp.renameTo(snapshotFile)
+        }
+    }
+
+    fun loadSnapshot(expectedRegionId: String): AppSnapshot? {
+        if (!snapshotFile.exists()) return null
+        return runCatching {
+            val snap = gson.fromJson(snapshotFile.readText(Charsets.UTF_8), AppSnapshot::class.java)
+            if (snap != null && snap.regionId == expectedRegionId && snap.profile.children.isNotEmpty()) snap
+            else null
+        }.getOrNull()
+    }
+
+    // --- Settings ---
+
+    fun loadSettings(): AppSettings {
+        val modeName = settingsPrefs.getString("theme_mode", ThemeMode.DARK.name)
+        val themeMode = runCatching { ThemeMode.valueOf(modeName ?: ThemeMode.DARK.name) }
+            .getOrDefault(ThemeMode.DARK)
+        return AppSettings(
+            themeMode = themeMode,
+            amoledBlack = settingsPrefs.getBoolean("amoled_black", false),
+            dynamicColor = settingsPrefs.getBoolean("dynamic_color", false),
+            showLessonNumbers = settingsPrefs.getBoolean("show_lesson_numbers", true),
+            showBreaks = settingsPrefs.getBoolean("show_breaks", true),
+            roundingThreshold = settingsPrefs.getFloat("rounding_threshold", 0.55f).coerceIn(0.45f, 0.75f),
+            notificationsEnabled = settingsPrefs.getBoolean("notify_enabled", true),
+            notifyIntervalMinutes = settingsPrefs.getInt("notify_interval", 15).coerceIn(10, 120),
+            notifyWifiOnly = settingsPrefs.getBoolean("notify_wifi_only", false),
+        )
+    }
+
+    fun saveSettings(s: AppSettings) {
+        settingsPrefs.edit {
+            putString("theme_mode", s.themeMode.name)
+            putBoolean("amoled_black", s.amoledBlack)
+            putBoolean("dynamic_color", s.dynamicColor)
+            putBoolean("show_lesson_numbers", s.showLessonNumbers)
+            putBoolean("show_breaks", s.showBreaks)
+            putFloat("rounding_threshold", s.roundingThreshold)
+            putBoolean("notify_enabled", s.notificationsEnabled)
+            putInt("notify_interval", s.notifyIntervalMinutes)
+            putBoolean("notify_wifi_only", s.notifyWifiOnly)
+        }
+    }
+
+    // --- Classmate custom names ---
+
+    fun loadClassmateNames(): Map<String, String> {
+        val raw = settingsPrefs.getString("classmate_names_json", null) ?: return emptyMap()
+        return runCatching {
+            val type = object : TypeToken<Map<String, String>>() {}.type
+            gson.fromJson<Map<String, String>>(raw, type) ?: emptyMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveClassmateName(personId: String, name: String): Map<String, String> {
+        val map = loadClassmateNames().toMutableMap()
+        val clean = name.trim()
+        if (clean.isBlank()) map.remove(personId) else map[personId] = clean
+        settingsPrefs.edit { putString("classmate_names_json", gson.toJson(map)) }
+        return map
+    }
+
+    // --- Known marks for notifications ---
+
+    fun getKnownMarkIds(): Set<Long> {
+        val raw = settingsPrefs.getStringSet("known_mark_ids", emptySet()).orEmpty()
+        return raw.mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    fun saveKnownMarkIds(ids: Set<Long>) {
+        settingsPrefs.edit {
+            putStringSet("known_mark_ids", ids.map { it.toString() }.toSet())
+        }
+    }
+}

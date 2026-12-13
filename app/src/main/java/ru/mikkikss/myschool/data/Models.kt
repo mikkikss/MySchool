@@ -1,0 +1,331 @@
+package ru.mikkikss.myschool.data
+
+import com.google.gson.annotations.SerializedName
+
+// --- Auth ---
+
+data class TokenExchangeResponse(
+    @SerializedName("token") val token: String = "",
+)
+
+// --- Profile ---
+
+data class ProfilePayload(
+    @SerializedName("profile") val profile: AccountOwner? = null,
+    @SerializedName("children") val children: List<StudentProfile> = emptyList(),
+)
+
+data class AccountOwner(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("first_name") val firstName: String = "",
+    @SerializedName("last_name") val lastName: String = "",
+    @SerializedName("middle_name") val middleName: String = "",
+    @SerializedName("type") val type: String = "student",
+)
+
+data class StudentProfile(
+    @SerializedName("id") val studentId: Long = 0L,
+    @SerializedName("contingent_guid") val contingentGuid: String = "",
+    @SerializedName("first_name") val firstName: String = "",
+    @SerializedName("last_name") val lastName: String = "",
+    @SerializedName("middle_name") val middleName: String = "",
+    @SerializedName("birth_date") val birthDate: String = "",
+    @SerializedName("class_name") val className: String = "",
+    @SerializedName("class_unit_id") val classUnitId: Long = 0L,
+    @SerializedName("phone") val phone: String? = null,
+    @SerializedName("email") val email: String? = null,
+    @SerializedName("snils") val snils: String? = null,
+    @SerializedName("school") val school: SchoolSummary? = null,
+    @SerializedName("representatives") val representatives: List<Representative> = emptyList(),
+) {
+    val displayName: String
+        get() = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Ученик" }
+
+    val fullName: String
+        get() = listOf(lastName, firstName, middleName).filter { it.isNotBlank() }.joinToString(" ")
+
+    val initials: String
+        get() = buildString {
+            firstName.firstOrNull()?.let { append(it.uppercaseChar()) }
+            lastName.firstOrNull()?.let { append(it.uppercaseChar()) }
+        }.ifBlank { "У" }
+}
+
+data class SchoolSummary(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("name") val name: String = "",
+    @SerializedName("short_name") val shortName: String = "",
+    @SerializedName("county") val county: String? = null,
+)
+
+data class Representative(
+    @SerializedName("first_name") val firstName: String = "",
+    @SerializedName("last_name") val lastName: String = "",
+    @SerializedName("middle_name") val middleName: String = "",
+    @SerializedName("phone") val phone: String? = null,
+    @SerializedName("email") val email: String? = null,
+) {
+    val fullName: String
+        get() = listOf(lastName, firstName, middleName).filter { it.isNotBlank() }.joinToString(" ")
+}
+
+// --- Schedule / Events ---
+
+data class EventsPayload(
+    @SerializedName("response") val response: List<ScheduleEvent> = emptyList(),
+)
+
+data class ScheduleEvent(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("subject_id") val subjectId: Long? = null,
+    @SerializedName("subject_name") val subjectName: String? = null,
+    @SerializedName("start_at") val startAt: String = "",
+    @SerializedName("finish_at") val finishAt: String = "",
+    @SerializedName("room_number") val roomNumber: String? = null,
+    @SerializedName("building_name") val buildingName: String? = null,
+    @SerializedName("source") val source: String? = null,
+    @SerializedName("is_all_day") val isAllDay: Boolean? = false,
+    @SerializedName("description") val description: String? = null,
+    @SerializedName("conference_link") val conferenceLink: String? = null,
+    @SerializedName("homework") val homework: EventHomeworkSummary? = null,
+    @SerializedName("marks") val marks: List<EventMark>? = null,
+) {
+    val isLesson: Boolean
+        get() = source in setOf("PLAN", "AE", "CE") || subjectId != null
+}
+
+data class EventHomeworkSummary(
+    @SerializedName("descriptions") val descriptions: List<String>? = null,
+    @SerializedName("materials") val materials: EventMaterialsCounter? = null,
+    @SerializedName("entries") val entries: List<EventHomeworkEntry>? = null,
+)
+
+data class EventMaterialsCounter(
+    @SerializedName("count_execute") val countExecute: Int = 0,
+    @SerializedName("count_learn") val countLearn: Int = 0,
+)
+
+data class EventHomeworkEntry(
+    @SerializedName("attachments") val attachments: List<Any?>? = null,
+)
+
+data class EventMark(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("value") val value: String = "",
+    @SerializedName("weight") val weight: Int = 1,
+    @SerializedName("comment") val comment: String? = null,
+    @SerializedName("control_form_name") val controlFormName: String? = null,
+    @SerializedName("is_exam") val isExam: Boolean = false,
+    @SerializedName("is_point") val isPoint: Boolean = false,
+    @SerializedName("date") val date: String? = null,
+)
+
+// --- Marks ---
+
+data class MarksByDatePayload(
+    @SerializedName("payload") val payload: List<DateMark> = emptyList(),
+)
+
+data class DateMark(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("value") val value: String = "",
+    @SerializedName("weight") val weight: Int = 1,
+    @SerializedName("subject_id") val subjectId: Long = 0L,
+    @SerializedName("subject_name") val subjectName: String = "",
+    @SerializedName("control_form_name") val controlFormName: String = "",
+    @SerializedName("comment") val comment: String? = null,
+    @SerializedName("date") val lessonDate: String = "",
+    @SerializedName("created_at") val createdAt: String? = null,
+    @SerializedName("is_exam") val isExam: Boolean = false,
+    @SerializedName("is_point") val isPoint: Boolean = false,
+)
+
+data class SubjectMarksPayload(
+    @SerializedName("payload") val payload: List<SubjectMarks> = emptyList(),
+)
+
+data class SubjectMarks(
+    @SerializedName("subject_id") val subjectId: Long = 0L,
+    @SerializedName("subject_name") val subjectName: String = "",
+    @SerializedName("average") val average: String = "",
+    @SerializedName("average_by_all") val averageByAll: String = "",
+    @SerializedName("dynamic") val dynamic: String = "",
+    @SerializedName("year_mark") val yearMark: String? = null,
+    @SerializedName("periods") val periods: List<SubjectPeriod>? = null,
+)
+
+data class SubjectPeriod(
+    @SerializedName("title") val title: String = "",
+    @SerializedName("start_iso") val startIso: String = "",
+    @SerializedName("end_iso") val endIso: String = "",
+    @SerializedName("value") val value: String = "",
+    @SerializedName("fixed_value") val fixedValue: String? = null,
+    @SerializedName("dynamic") val dynamic: String = "",
+    @SerializedName("marks") val marks: List<GradeItem> = emptyList(),
+)
+
+data class GradeItem(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("value") val value: String = "",
+    @SerializedName("weight") val weight: Int = 1,
+    @SerializedName("date") val date: String = "",
+    @SerializedName("control_form_name") val controlFormName: String = "",
+    @SerializedName("comment") val comment: String? = null,
+    @SerializedName("is_exam") val isExam: Boolean = false,
+    @SerializedName("is_point") val isPoint: Boolean = false,
+)
+
+data class MarkDetails(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("value") val value: String = "",
+    @SerializedName("weight") val weight: Int = 1,
+    @SerializedName("date") val date: String = "",
+    @SerializedName("comment") val comment: String? = null,
+    @SerializedName("control_form_name") val controlFormName: String? = null,
+    @SerializedName("topic_name") val topicName: String? = null,
+    @SerializedName("teacher") val teacher: TeacherInfo? = null,
+)
+
+// --- Homeworks & Lesson Details ---
+
+data class HomeworksPayload(
+    @SerializedName("payload") val payload: List<HomeworkItem> = emptyList(),
+)
+
+data class HomeworkItem(
+    @SerializedName("homework_entry_id") val homeworkEntryId: Long = 0L,
+    @SerializedName("homework_entry_student_id") val homeworkEntryStudentId: Long = 0L,
+    @SerializedName("subject_id") val subjectId: Long = 0L,
+    @SerializedName("subject_name") val subjectName: String = "",
+    @SerializedName("date") val date: String = "",
+    @SerializedName("description") val description: String = "",
+    @SerializedName("homework") val homework: String = "",
+    @SerializedName("homework_created_at") val createdAt: String = "",
+    @SerializedName("homework_updated_at") val updatedAt: String = "",
+    @SerializedName("is_done") val isDone: Boolean = false,
+    @SerializedName("materials") val materials: List<HomeworkMaterial> = emptyList(),
+    @SerializedName("attachments") val attachments: List<Any?> = emptyList(),
+)
+
+data class HomeworkMaterial(
+    @SerializedName("title") val title: String = "",
+    @SerializedName("type") val type: String = "",
+    @SerializedName("type_name") val typeName: String = "",
+    @SerializedName("action_name") val actionName: String = "",
+    @SerializedName("description") val description: Any? = null,
+    @SerializedName("uuid") val uuid: String? = null,
+    @SerializedName("urls") val urls: List<Any?> = emptyList(),
+)
+
+data class LessonDetails(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("subject_id") val subjectId: Long = 0L,
+    @SerializedName("subject_name") val subjectName: String = "",
+    @SerializedName("date") val date: String = "",
+    @SerializedName("begin_time") val beginTime: String = "",
+    @SerializedName("end_time") val endTime: String = "",
+    @SerializedName("room_number") val roomNumber: String = "",
+    @SerializedName("building_name") val buildingName: String = "",
+    @SerializedName("comment") val comment: Any? = null,
+    @SerializedName("teacher") val teacher: TeacherInfo? = null,
+    @SerializedName("marks") val marks: List<EventMark> = emptyList(),
+    @SerializedName("lesson_homeworks") val lessonHomeworks: List<LessonHomeworkItem> = emptyList(),
+)
+
+data class LessonHomeworkItem(
+    @SerializedName("homework_entry_id") val homeworkEntryId: Long = 0L,
+    @SerializedName("homework_entry_student_id") val homeworkEntryStudentId: Long = 0L,
+    @SerializedName("homework") val homework: String = "",
+    @SerializedName("homework_created_at") val createdAt: String = "",
+    @SerializedName("homework_updated_at") val updatedAt: String = "",
+    @SerializedName("is_done") val isDone: Boolean = false,
+    @SerializedName("additional_materials") val additionalMaterials: List<HomeworkMaterial> = emptyList(),
+    @SerializedName("attachments") val attachments: List<Any?> = emptyList(),
+)
+
+data class TeacherInfo(
+    @SerializedName("first_name") val firstName: String = "",
+    @SerializedName("last_name") val lastName: String = "",
+    @SerializedName("middle_name") val middleName: String = "",
+    @SerializedName("subject_names") val subjectNames: List<String>? = null,
+) {
+    val fullName: String
+        get() = listOf(lastName, firstName, middleName).filter { it.isNotBlank() }.joinToString(" ")
+}
+
+// --- Rankings ---
+
+data class RankMember(
+    @SerializedName("personId") val personId: String = "",
+    @SerializedName("imageId") val imageId: Long? = null,
+    @SerializedName("rank") val rank: RankInfo = RankInfo(),
+)
+
+data class SubjectRankItem(
+    @SerializedName("subjectId") val subjectId: Long = 0L,
+    @SerializedName("subjectName") val subjectName: String = "",
+    @SerializedName("rank") val rank: RankInfo = RankInfo(),
+)
+
+data class RankInfo(
+    @SerializedName("averageMarkFive") val averageMarkFive: Double = 0.0,
+    @SerializedName("rankPlace") val rankPlace: Int = 0,
+    @SerializedName("rankStatus") val rankStatus: String = "",
+    @SerializedName("trend") val trend: String = "",
+)
+
+// --- School & Classmates & Avatars ---
+
+data class SchoolDetails(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("name") val name: String = "",
+    @SerializedName("phone") val phone: String? = null,
+    @SerializedName("email") val email: String? = null,
+    @SerializedName("website_link") val websiteLink: String? = null,
+    @SerializedName("address") val address: SchoolAddress? = null,
+    @SerializedName("principal") val principal: TeacherInfo? = null,
+    @SerializedName("classroom_teachers") val classroomTeachers: List<TeacherInfo> = emptyList(),
+    @SerializedName("teachers") val teachers: List<TeacherInfo> = emptyList(),
+)
+
+data class SchoolAddress(
+    @SerializedName("address") val address: String? = null,
+    @SerializedName("district") val district: String? = null,
+    @SerializedName("county") val county: String? = null,
+)
+
+data class ClassmateEntry(
+    @SerializedName("person_id") val personId: String? = null,
+    @SerializedName("user") val user: ClassmateUser? = null,
+)
+
+data class ClassmateUser(
+    @SerializedName("first_name") val firstName: String = "",
+    @SerializedName("last_name") val lastName: String = "",
+    @SerializedName("middle_name") val middleName: String? = null,
+) {
+    val shortName: String
+        get() = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ")
+}
+
+data class AvatarItem(
+    @SerializedName("url") val url: String = "",
+)
+
+// --- Offline Cache Snapshot ---
+
+data class AppSnapshot(
+    val regionId: String = Region.TATARSTAN.id,
+    val syncedAtMs: Long = 0L,
+    val profile: ProfilePayload = ProfilePayload(),
+    val weekEvents: List<ScheduleEvent> = emptyList(),
+    val marksByDate: List<DateMark> = emptyList(),
+    val subjectMarks: List<SubjectMarks> = emptyList(),
+    val homeworks: List<HomeworkItem> = emptyList(),
+    val classRanking: List<RankMember> = emptyList(),
+    val subjectRanking: List<SubjectRankItem> = emptyList(),
+    val schoolDetails: SchoolDetails? = null,
+    val classmates: List<ClassmateEntry> = emptyList(),
+    val avatars: List<AvatarItem> = emptyList(),
+)
