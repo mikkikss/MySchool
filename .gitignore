@@ -13,3 +13,5 @@ app/build/
 *.mp4
 *.jks
 *.keystore
+launch-emulator.bat
+install-test-apk.bat

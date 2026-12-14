@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import ru.mikkikss.myschool.BuildConfig
 import ru.mikkikss.myschool.MainActivity
 import ru.mikkikss.myschool.R
 import ru.mikkikss.myschool.data.DateUtils
@@ -286,7 +287,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        const val ACTION_REFRESH = "ru.mikkikss.myschool.widget.ACTION_REFRESH"
+        const val ACTION_REFRESH = "${BuildConfig.APPLICATION_ID}.widget.ACTION_REFRESH"
         const val EXTRA_COMPACT_WIDTH = "compact_width"
 
         fun refreshAll(context: Context) {

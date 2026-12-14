@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Calculate
@@ -33,7 +36,6 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Restaurant
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,6 +51,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +66,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,9 +79,11 @@ import ru.mikkikss.myschool.data.RankHistoryPoint
 import ru.mikkikss.myschool.data.ScheduleEvent
 import ru.mikkikss.myschool.data.SchoolVisitDay
 import ru.mikkikss.myschool.data.ServerNotification
+import ru.mikkikss.myschool.data.SubjectMarks
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
 import ru.mikkikss.myschool.ui.components.ClassRankingSheet
+import ru.mikkikss.myschool.ui.components.MarkTile
 import ru.mikkikss.myschool.ui.components.SubjectRankingSheet
 import ru.mikkikss.myschool.ui.theme.Palette
 import java.time.LocalDate
@@ -101,7 +107,19 @@ private data class PeriodWindow(
     val progress: Float,
 )
 
-private enum class SchoolExtraSheet { EVENTS, VISITS, PERIODS, BUFFET }
+private enum class SchoolExtraSheet { EVENTS, VISITS, PERIODS, BUFFET, RANK_HISTORY }
+
+private fun pluralRecords(n: Int): String {
+    val mod100 = n % 100
+    val mod10 = n % 10
+    val word = when {
+        mod100 in 11..14 -> "записей"
+        mod10 == 1 -> "запись"
+        mod10 in 2..4 -> "записи"
+        else -> "записей"
+    }
+    return "$n $word"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -295,10 +313,13 @@ fun SchoolScreen(
             }
         }
 
-        // 30-day Rank Dynamics Chart (from api/ej/rating/v1/rank/rankShort)
+        // 30-day Rank Dynamics Chart (clickable -> shows exact causes of every spike!)
         if (rankHistory.size >= 2) {
             item {
-                RankHistoryChartCard(history = rankHistory)
+                RankHistoryChartCard(
+                    history = rankHistory,
+                    onClick = { openedExtraSheet = SchoolExtraSheet.RANK_HISTORY },
+                )
             }
         }
 
@@ -407,13 +428,13 @@ fun SchoolScreen(
                     icon = Icons.Rounded.NotificationsActive,
                     tint = Color(0xFF8B7CFF),
                     title = "События",
-                    subtitle = if (notifications.isNotEmpty()) "${notifications.size} записей" else "Лента дневника",
+                    subtitle = if (notifications.isNotEmpty()) pluralRecords(notifications.size) else "Лента дневника",
                     modifier = Modifier.weight(1f),
                     onClick = { openedExtraSheet = SchoolExtraSheet.EVENTS },
                 )
                 val visitsSummary = when {
                     visits.isNotEmpty() -> "вход ${visits.first().inTime}"
-                    attendance.isNotEmpty() -> "${attendance.size} записей"
+                    attendance.isNotEmpty() -> pluralRecords(attendance.size)
                     weekAbsences.isNotEmpty() -> "пропусков: ${weekAbsences.size}"
                     else -> "Входы и пропуски"
                 }
@@ -655,13 +676,21 @@ fun SchoolScreen(
                 SchoolExtraSheet.VISITS -> VisitsAndAttendanceSheet(visits, attendance, weekAbsences)
                 SchoolExtraSheet.PERIODS -> QuartersCalendarSheet(periodWindows)
                 SchoolExtraSheet.BUFFET -> BuffetMenuSheet(buffetMenu)
+                SchoolExtraSheet.RANK_HISTORY -> RankDynamicsSheet(
+                    history = rankHistory,
+                    subjects = subjects,
+                    marksByDate = snap?.marksByDate.orEmpty(),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun RankHistoryChartCard(history: List<RankHistoryPoint>) {
+private fun RankHistoryChartCard(
+    history: List<RankHistoryPoint>,
+    onClick: () -> Unit,
+) {
     val first = history.first().rankPlace
     val last = history.last().rankPlace
     val best = history.minOf { it.rankPlace }
@@ -673,7 +702,10 @@ private fun RankHistoryChartCard(history: List<RankHistoryPoint>) {
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
@@ -686,22 +718,42 @@ private fun RankHistoryChartCard(history: List<RankHistoryPoint>) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Icon(Icons.Rounded.ShowChart, null, tint = lineColor, modifier = Modifier.size(18.dp))
-                    Text("Динамика рейтинга (30 дн.)", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-                val deltaText = when {
-                    delta > 0 -> "+$delta вверх"
-                    delta < 0 -> "$delta"
-                    else -> "стабильно"
-                }
-                Surface(shape = RoundedCornerShape(8.dp), color = lineColor.copy(alpha = 0.16f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ShowChart, null, tint = lineColor, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "$deltaText • топ #$best",
-                        fontSize = 11.sp,
+                        text = "Динамика (30 дн.)",
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = lineColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val badgeText = when {
+                        delta > 0 -> "+$delta • топ #$best"
+                        delta < 0 -> "$delta • топ #$best"
+                        else -> "топ #$best"
+                    }
+                    Surface(shape = RoundedCornerShape(8.dp), color = lineColor.copy(alpha = 0.16f)) {
+                        Text(
+                            text = badgeText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = lineColor,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Подробнее",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -717,7 +769,6 @@ private fun RankHistoryChartCard(history: List<RankHistoryPoint>) {
 
                 val pts = history.mapIndexed { i, p ->
                     val x = padX + (i.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
-                    // Lower rankPlace (e.g. #1) is HIGHER on chart!
                     val norm = (p.rankPlace - minPlace) / span
                     val y = padY + norm * h
                     Offset(x, y)
@@ -756,11 +807,411 @@ private fun RankHistoryChartCard(history: List<RankHistoryPoint>) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 val d1 = DateUtils.parseIsoDate(history.first().date)?.let { DateUtils.shortDay(it) } ?: history.first().date
                 val d2 = DateUtils.parseIsoDate(history.last().date)?.let { DateUtils.shortDay(it) } ?: history.last().date
                 Text("$d1 (#$first)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Нажми, чтобы разобрать скачки", fontSize = 11.sp, color = Palette.AccentBlueSoft)
                 Text("$d2 (#$last)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
+private data class DayMarkFactor(
+    val dateIso: String,
+    val subjectName: String,
+    val value: String,
+    val weight: Int,
+    val form: String,
+)
+
+private data class RankJumpEvent(
+    val index: Int,
+    val dateIso: String,
+    val fromPlace: Int,
+    val toPlace: Int,
+    val delta: Int, // positive = climbed up!
+)
+
+@Composable
+private fun RankDynamicsSheet(
+    history: List<RankHistoryPoint>,
+    subjects: List<SubjectMarks>,
+    marksByDate: List<ru.mikkikss.myschool.data.DateMark>,
+) {
+    // Combine all marks from both subjectMarks periods and marksByDate, deduplicated
+    val allMarksByDate = remember(subjects, marksByDate) {
+        val seen = HashSet<String>()
+        val list = mutableListOf<DayMarkFactor>()
+        marksByDate.forEach { m ->
+            val d = m.lessonDate.take(10)
+            val key = "${m.id}_${d}_${m.subjectName}_${m.value}"
+            if (d.isNotBlank() && seen.add(key)) {
+                list += DayMarkFactor(d, m.subjectName, m.value, m.weight, m.controlFormName)
+            }
+        }
+        subjects.forEach { subj ->
+            subj.periods?.forEach { p ->
+                p.marks.forEach { g ->
+                    val d = g.date.take(10)
+                    val key = "${g.id}_${d}_${subj.subjectName}_${g.value}"
+                    if (d.isNotBlank() && seen.add(key)) {
+                        list += DayMarkFactor(d, subj.subjectName, g.value, g.weight, g.controlFormName)
+                    }
+                }
+            }
+        }
+        list.groupBy { it.dateIso }
+    }
+
+    val jumps = remember(history) {
+        buildList {
+            for (i in 1 until history.size) {
+                val prev = history[i - 1]
+                val cur = history[i]
+                if (prev.rankPlace != cur.rankPlace) {
+                    add(
+                        RankJumpEvent(
+                            index = i,
+                            dateIso = cur.date,
+                            fromPlace = prev.rankPlace,
+                            toPlace = cur.rankPlace,
+                            delta = prev.rankPlace - cur.rankPlace,
+                        )
+                    )
+                }
+            }
+        }.reversed()
+    }
+
+    // Default selection: latest jump (or last point) so the user immediately sees a meaningful change!
+    var selectedIdx by remember(history) {
+        mutableIntStateOf(jumps.firstOrNull()?.index ?: history.lastIndex.coerceAtLeast(0))
+    }
+
+    val selPoint = history.getOrNull(selectedIdx) ?: history.last()
+    val prevPoint = history.getOrNull(selectedIdx - 1)
+    val selDelta = if (prevPoint != null) prevPoint.rankPlace - selPoint.rankPlace else 0
+    val selDate = DateUtils.parseIsoDate(selPoint.date)
+
+    // Marks received on the selected date or 1 day prior (accounting for MySchool's ~1 day rating recalc lag)
+    val influencingMarks = remember(selPoint.date, allMarksByDate) {
+        val d = DateUtils.parseIsoDate(selPoint.date)
+        if (d == null) {
+            allMarksByDate[selPoint.date.take(10)].orEmpty()
+        } else {
+            val d0 = DateUtils.formatIso(d)
+            val d1 = DateUtils.formatIso(d.minusDays(1))
+            (allMarksByDate[d0].orEmpty() + allMarksByDate[d1].orEmpty())
+                .sortedByDescending { it.dateIso }
+        }
+    }
+
+    val minPlace = remember(history) { history.minOf { it.rankPlace } }
+    val maxPlace = remember(history) { history.maxOf { it.rankPlace } }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 660.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Column {
+                Text("Динамика рейтинга", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Нажимай или веди пальцем по графику — покажем оценки за этот день",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // Interactive scrubber chart
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val dateTitle = selDate?.let { "${DateUtils.humanDay(it)} (${DateUtils.weekday(it)})" } ?: selPoint.date
+                        Text(dateTitle, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(shape = RoundedCornerShape(8.dp), color = Palette.AccentBlue.copy(alpha = 0.18f)) {
+                                Text(
+                                    text = "${selPoint.rankPlace} место",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Palette.AccentBlueSoft,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                            if (selDelta != 0) {
+                                val up = selDelta > 0
+                                val c = if (up) Palette.MarkFive else Palette.MarkTwo
+                                Surface(shape = RoundedCornerShape(8.dp), color = c.copy(alpha = 0.18f)) {
+                                    Text(
+                                        text = if (up) "▲ +$selDelta" else "▼ $selDelta",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = c,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            modifier = Modifier.height(126.dp).padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            Text("#$minPlace", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Palette.MarkFive)
+                            if (maxPlace - minPlace >= 2) {
+                                Text("#${(minPlace + maxPlace) / 2}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("#$maxPlace", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        Canvas(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(126.dp)
+                                .pointerInput(history) {
+                                    fun pickAtX(x: Float) {
+                                        val padX = 12.dp.toPx()
+                                        val w = (size.width - padX * 2).coerceAtLeast(1f)
+                                        val frac = ((x - padX) / w).coerceIn(0f, 1f)
+                                        selectedIdx = kotlin.math.round(frac * (history.size - 1)).toInt()
+                                            .coerceIn(0, history.lastIndex)
+                                    }
+                                    detectTapGestures { offset -> pickAtX(offset.x) }
+                                }
+                                .pointerInput(history) {
+                                    fun pickAtX(x: Float) {
+                                        val padX = 12.dp.toPx()
+                                        val w = (size.width - padX * 2).coerceAtLeast(1f)
+                                        val frac = ((x - padX) / w).coerceIn(0f, 1f)
+                                        selectedIdx = kotlin.math.round(frac * (history.size - 1)).toInt()
+                                            .coerceIn(0, history.lastIndex)
+                                    }
+                                    detectHorizontalDragGestures { change, _ ->
+                                        pickAtX(change.position.x)
+                                    }
+                                }
+                        ) {
+                            val span = (maxPlace - minPlace).coerceAtLeast(1).toFloat()
+                            val padX = 12.dp.toPx()
+                            val padY = 12.dp.toPx()
+                            val w = (size.width - padX * 2).coerceAtLeast(1f)
+                            val h = (size.height - padY * 2).coerceAtLeast(1f)
+
+                            val pts = history.mapIndexed { i, p ->
+                                val x = padX + (i.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
+                                val norm = (p.rankPlace - minPlace) / span
+                                val y = padY + norm * h
+                                Offset(x, y)
+                            }
+
+                            // Subtle horizontal grid lines
+                            listOf(0f, 0.5f, 1f).forEach { f ->
+                                val gy = padY + f * h
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.06f),
+                                    start = Offset(padX, gy),
+                                    end = Offset(size.width - padX, gy),
+                                    strokeWidth = 1.dp.toPx(),
+                                )
+                            }
+
+                            val strokePath = Path().apply {
+                                moveTo(pts.first().x, pts.first().y)
+                                for (i in 1 until pts.size) {
+                                    val prev = pts[i - 1]
+                                    val cur = pts[i]
+                                    val cx = (prev.x + cur.x) / 2f
+                                    cubicTo(cx, prev.y, cx, cur.y, cur.x, cur.y)
+                                }
+                            }
+                            val fillPath = Path().apply {
+                                addPath(strokePath)
+                                lineTo(pts.last().x, size.height)
+                                lineTo(pts.first().x, size.height)
+                                close()
+                            }
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    listOf(Palette.AccentBlue.copy(alpha = 0.28f), Color.Transparent)
+                                ),
+                            )
+                            drawPath(
+                                path = strokePath,
+                                color = Palette.AccentBlue,
+                                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+
+                            // Mark all jump days with subtle green/red dots
+                            for (i in 1 until history.size) {
+                                val d = history[i - 1].rankPlace - history[i].rankPlace
+                                if (d != 0) {
+                                    drawCircle(
+                                        color = if (d > 0) Palette.MarkFive else Palette.MarkTwo,
+                                        radius = 3.5.dp.toPx(),
+                                        center = pts[i],
+                                    )
+                                }
+                            }
+
+                            // Selected scrubber vertical line + glowing ring
+                            val selPt = pts[selectedIdx.coerceIn(0, pts.lastIndex)]
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.30f),
+                                start = Offset(selPt.x, padY * 0.5f),
+                                end = Offset(selPt.x, size.height - 4.dp.toPx()),
+                                strokeWidth = 1.5.dp.toPx(),
+                            )
+                            drawCircle(color = Palette.AccentBlue.copy(alpha = 0.35f), radius = 10.dp.toPx(), center = selPt)
+                            drawCircle(color = Palette.AccentBlueSoft, radius = 5.5.dp.toPx(), center = selPt)
+                            drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = selPt)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Influencing marks for the selected day
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(
+                        text = "ОЦЕНКИ ЗА ЭТОТ И ПРЕДЫДУЩИЙ ДЕНЬ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (influencingMarks.isEmpty()) {
+                        Text(
+                            text = if (selDelta != 0) {
+                                "У тебя в эти дни оценок не было — изменение места произошло из-за оценок одноклассников или пересчёта за прошлые дни."
+                            } else {
+                                "В эти дни новых оценок не выставлялось."
+                            },
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        influencingMarks.forEach { m ->
+                            val md = DateUtils.parseIsoDate(m.dateIso)?.let { DateUtils.shortDay(it) } ?: m.dateIso
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MarkTile(value = m.value, weight = m.weight, size = 36.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(m.subjectName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val sub = listOf(md, m.form).filter { it.isNotBlank() }.joinToString(" • ")
+                                    Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full timeline of every jump up or down
+        if (jumps.isNotEmpty()) {
+            item {
+                Text(
+                    text = "ВСЕ СКАЧКИ РЕЙТИНГА (${jumps.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            items(jumps, key = { "${it.dateIso}_${it.index}" }) { j ->
+                val up = j.delta > 0
+                val c = if (up) Palette.MarkFive else Palette.MarkTwo
+                val isSel = selectedIdx == j.index
+                val jd = DateUtils.parseIsoDate(j.dateIso)
+                val dayMarks = remember(j.dateIso, allMarksByDate) {
+                    if (jd == null) allMarksByDate[j.dateIso.take(10)].orEmpty()
+                    else (allMarksByDate[DateUtils.formatIso(jd)].orEmpty() + allMarksByDate[DateUtils.formatIso(jd.minusDays(1))].orEmpty())
+                }
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(if (isSel) Modifier.border(1.3.dp, Palette.AccentBlue, RoundedCornerShape(16.dp)) else Modifier)
+                        .clickable { selectedIdx = j.index },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isSel) Palette.AccentBlue.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceContainer
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = jd?.let { DateUtils.shortDay(it) } ?: j.dateIso,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "#${j.fromPlace} → #${j.toPlace}",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            val summary = if (dayMarks.isNotEmpty()) {
+                                dayMarks.take(3).joinToString(", ") { "${it.subjectName.take(12)} (${it.value})" }
+                            } else {
+                                "Сдвиг за счёт класса / пересчёт"
+                            }
+                            Text(
+                                text = summary,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(shape = RoundedCornerShape(9.dp), color = c.copy(alpha = 0.18f)) {
+                            Text(
+                                text = if (up) "▲ +${j.delta}" else "▼ ${j.delta}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = c,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

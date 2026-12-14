@@ -269,6 +269,7 @@ internal fun currentPeriodIndex(subjects: List<SubjectMarks>, periodTitles: List
     return (periodTitles.lastIndex).coerceAtLeast(0)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MarksBySubjectTab(
     subjects: List<SubjectMarks>,
@@ -421,14 +422,15 @@ private fun MarksBySubjectTab(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                LazyRow(
+                                FlowRow(
                                     modifier = Modifier.weight(1f),
                                     horizontalArrangement = Arrangement.spacedBy((7f * clampedScale).dp),
+                                    verticalArrangement = Arrangement.spacedBy((7f * clampedScale).dp),
                                 ) {
-                                    items(period.marks, key = { "${it.id}_${it.date}_${it.value}" }) { g ->
+                                    period.marks.forEach { g ->
                                         MarkTile(value = g.value, weight = g.weight, size = tileSize) {
                                             onMarkClick(subj.subjectName, g)
                                         }

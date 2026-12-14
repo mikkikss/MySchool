@@ -12,11 +12,23 @@ android {
         applicationId = "ru.mikkikss.myschool"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.0.3"
+        versionCode = 9
+        versionName = "2.0.4"
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        val testKs = file("test-signing.keystore")
+        if (testKs.exists()) {
+            create("testCert") {
+                storeFile = testKs
+                storePassword = "myschooltest"
+                keyAlias = "myschool_test"
+                keyPassword = "myschooltest"
+            }
         }
     }
 
@@ -25,13 +37,19 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
+            resValue("string", "app_name", "Моя Школа M3")
+            resValue("string", "widget_label", "Расписание • Моя Школа")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            signingConfig = signingConfigs.findByName("testCert") ?: signingConfigs.getByName("debug")
+            resValue("string", "app_name", "Моя Школа Test")
+            resValue("string", "widget_label", "Расписание • Test")
         }
     }
 
@@ -57,7 +75,7 @@ android {
 }
 
 base {
-    archivesName.set("MySchool-2.0.3")
+    archivesName.set("MySchool-2.0.4")
 }
 
 dependencies {

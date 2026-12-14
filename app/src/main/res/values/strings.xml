@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Моя Школа M3</string>
     <string name="widget_schedule_desc">Расписание уроков на сегодня (поддерживает фото-расписание)</string>
 </resources>
