@@ -499,7 +499,7 @@ fun PhotoScheduleSheet(
                                 Text(l.subject, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val sub = buildList {
                                     if (l.startTime.isNotBlank() && l.endTime.isNotBlank()) add("${l.startTime}–${l.endTime}")
-                                    if (l.room.isNotBlank()) add("каб. ${l.room}")
+                                    if (l.room.isNotBlank()) add(PhotoScheduleParser.formatRoomLabel(l.room))
                                 }.joinToString(" • ")
                                 if (sub.isNotBlank()) {
                                     Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -677,7 +677,7 @@ private fun LessonEditorDialog(
                             startTime = start.trim(),
                             endTime = end.trim(),
                             subject = PhotoScheduleParser.expandAbbreviation(subject),
-                            room = room.trim(),
+                            room = PhotoScheduleParser.normalizeRoom(room),
                         )
                     )
                 },

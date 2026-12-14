@@ -733,7 +733,7 @@ private fun CustomLessonCard(
                     val meta = buildList {
                         if (showLessonNumber) add("${lesson.number} урок")
                         if (lesson.startTime.isNotBlank() && lesson.endTime.isNotBlank()) add("${lesson.startTime} – ${lesson.endTime}")
-                        if (lesson.room.isNotBlank()) add("каб. ${lesson.room}")
+                        if (lesson.room.isNotBlank()) add(PhotoScheduleParser.formatRoomLabel(lesson.room))
                     }.joinToString("  ")
 
                     Text(

@@ -120,13 +120,16 @@ class GradeCalculatorTest {
 
         val aiJson = """
             ```json
-            {"date":"2026-12-14","lessons":[{"number":2,"start":"09:05","end":"09:45","subject":"УК ИГ","room":"174"},{"number":3,"start":"10:00","end":"10:40","subject":"Физика","room":"318"}]}
+            {"date":"2026-12-14","lessons":[{"number":0,"start":"07:55","end":"08:10","subject":"Разговоры о важном","room":""},{"number":1,"start":"08:15","end":"08:55","subject":"","room":""},{"number":2,"start":"09:05","end":"09:45","subject":"УК ИГ","room":"174"},{"number":3,"start":"10:00","end":"10:40","subject":"Физика","room":"318"},{"number":5,"start":"11:45","end":"12:25","subject":"Физ-ра","room":"С"}]}
             ```
         """.trimIndent()
         val aiParsed = PhotoScheduleParser.parseAiJsonPayload(aiJson, "2026-12-01")
         assertEquals("2026-12-14", aiParsed.dateIso)
-        assertEquals(2, aiParsed.lessons.size)
-        assertEquals("174", aiParsed.lessons[0].room)
+        assertEquals(4, aiParsed.lessons.size)
+        assertEquals("174", aiParsed.lessons[1].room)
+        assertEquals("Спортзал", aiParsed.lessons[3].room)
+        assertEquals("Спортзал", PhotoScheduleParser.formatRoomLabel("Спортзал"))
+        assertEquals("каб. 318", PhotoScheduleParser.formatRoomLabel("318"))
 
         val matched = PhotoScheduleParser.matchDiaryEvent(
             parsed.lessons[3],

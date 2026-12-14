@@ -126,6 +126,23 @@ object PhotoScheduleParser {
         return trimmed
     }
 
+    fun normalizeRoom(raw: String?): String {
+        val t = raw?.trim().orEmpty()
+        if (t.isBlank() || t == "-" || t == "—" || t.equals("x", true) || t.equals("х", true)) return ""
+        val clean = t.removePrefix("каб.").removePrefix("каб").trim()
+        return when (clean.lowercase(Locale.ROOT)) {
+            "с", "c", "с/з", "сз", "c/з", "спорт", "зал", "спортзал", "спорт.зал" -> "Спортзал"
+            "биб", "библ", "библиотека" -> "Библиотека"
+            else -> clean
+        }
+    }
+
+    fun formatRoomLabel(room: String): String {
+        val r = room.trim()
+        if (r.isBlank()) return ""
+        return if (r.any { it.isDigit() }) "каб. $r" else r
+    }
+
     /**
      * Auto-detects provider, normalized base URL, protocol (Gemini native vs OpenAI-compatible),
      * and recommended default vision model from the user's API key and optional custom base URL.
@@ -228,6 +245,7 @@ object PhotoScheduleParser {
                 .sortedWith(
                     compareByDescending<AiModelInfo> { it.supportsVision }
                         .thenByDescending { it.isFree }
+                        .thenBy { it.id.contains("lite", ignoreCase = true) }
                         .thenBy { it.id }
                 )
             if (sorted.isEmpty()) error("Сервер ответил, но список моделей пуст")
@@ -386,7 +404,7 @@ object PhotoScheduleParser {
                 BitmapFactory.decodeByteArray(inputBytes, 0, inputBytes.size, bounds)
                 val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
                 var sample = 1
-                while (maxSide / sample > 1800) sample *= 2
+                while (maxSide / sample > 2600) sample *= 2
 
                 val decoded = BitmapFactory.decodeByteArray(
                     inputBytes,
@@ -395,8 +413,8 @@ object PhotoScheduleParser {
                     BitmapFactory.Options().apply { inSampleSize = sample }
                 ) ?: error("Неподдерживаемый формат фото")
 
-                val scaled = if (maxOf(decoded.width, decoded.height) > 1400) {
-                    val ratio = 1400f / maxOf(decoded.width, decoded.height)
+                val scaled = if (maxOf(decoded.width, decoded.height) > 2200) {
+                    val ratio = 2200f / maxOf(decoded.width, decoded.height)
                     val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
                     val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
                     Bitmap.createScaledBitmap(decoded, w, h, true).also {
@@ -406,7 +424,7 @@ object PhotoScheduleParser {
 
                 destFile.parentFile?.mkdirs()
                 FileOutputStream(destFile).use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 84, out)
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
                 }
                 scaled.recycle()
                 destFile
@@ -434,16 +452,28 @@ object PhotoScheduleParser {
             val targetClass = className.trim().ifBlank { "9А" }
 
             val prompt = """
-                На фото — таблица или список школьного расписания уроков.
-                1. Определи дату расписания (если указана на фото, например "14.12.2026" -> "2026-12-14"; иначе верни "$fallbackDateIso").
-                2. Найди столбец с временем уроков и столбец именно для класса "$targetClass" (учитывай регистр букв: 9а = 9А, латинская A = кириллическая А).
-                3. Выпиши ВСЕ непустые уроки этого класса по порядку (включая 0-й урок "Разговоры о важном", если он есть для этого класса). Пустые окна пропускай.
-                4. Расшифровывай понятные сокращения (Рус.яз -> Русский язык, Физ-ра -> Физкультура, Литер -> Литература, Ин.яз -> Английский язык, Обществ -> Обществознание, ВиСТ -> Вероятность и статистика, Истор -> История, Географ -> География, Биолог -> Биология, Инфор -> Информатика, Матем -> Математика). Непонятные аббревиатуры (например УК ИГ) оставь как на фото.
-                5. Если рядом с предметом указан кабинет — запиши его в поле "room" (без слова "каб."). Если там "X" или прочерк — оставь "".
-                6. Время верни в формате "HH:MM" (например "09:05", "09:45").
+                На фото — таблица Excel или список школьного расписания уроков. Читай ячейки МАКСИМАЛЬНО ВНИМАТЕЛЬНО, не путай соседние столбцы классов и не сдвигай строки!
+
+                Пошаговый алгоритм:
+                1. Найди дату расписания (например "Расписание на 14.12.2026" -> "2026-12-14"; если даты нет, верни "$fallbackDateIso").
+                2. В таблице несколько блоков по параллелям (5-6, 7-8, 9-11 классы). Найди блок и заголовок столбца ИМЕННО для класса "$targetClass" (9а = 9А, кириллица и латиница А/A, Б/B, В/V эквивалентны).
+                3. У каждого класса ровно ДВЕ подколонки: левая — предмет, правая — кабинет. НЕ заходи в соседний столбец другого класса (например, рядом с 9А идёт 9Б — не бери ничего из 9Б!).
+                4. Пройди СТРОГО ПО НОМЕРАМ СТРОК (0, 1, 2, 3, 4, 5, 6, 7...) слева из столбца "Время", сверяя номер урока слева и справа:
+                   - Если в строке для класса "$targetClass" ячейка ПУСТАЯ (белая, без текста) — ОБЯЗАТЕЛЬНО запиши её с пустым "subject": "" и НЕ сдвигай следующие уроки вверх!
+                   - Если строка объединена на несколько классов (например "РАЗГОВОРЫ О ВАЖНОМ" в строке 0) — включи её для класса "$targetClass".
+                   - Остановись после последнего заполненного урока этого класса.
+                5. Расшифровка предметов:
+                   - Рус.яз -> Русский язык, Род.яз -> Родной язык, Физ-ра -> Физкультура, Литер -> Литература, Ин.яз -> Английский язык, Обществ -> Обществознание, ВиСТ -> Вероятность и статистика, Истор -> История, Географ -> География, Биолог -> Биология, Инфор -> Информатика, Матем -> Математика.
+                   - Спецкурсы и аббревиатуры вроде "УК ИГ", "УК ОШ", "УК ЗОЖ", "ОБЗР" оставляй точно как на фото.
+                6. Расшифровка кабинета (правая подколонка рядом с предметом):
+                   - Буква "С" (русская С или латинская C) = "Спортзал"!
+                   - "биб" = "Библиотека".
+                   - "X" / "Х" / "-" / пусто = "" (пустая строка).
+                   - Числа (например "174", "318", "326") оставляй как есть без слова "каб.".
+                7. Время бери из столбца "Время" этой же строки в формате "HH:MM" (например "09:05", "09:45").
 
                 Верни СТРОГО валидный JSON без пояснений и без markdown:
-                {"date":"YYYY-MM-DD","lessons":[{"number":0,"start":"07:55","end":"08:10","subject":"Разговоры о важном","room":""}]}
+                {"date":"YYYY-MM-DD","class_found":"$targetClass","lessons":[{"number":0,"start":"07:55","end":"08:10","subject":"Разговоры о важном","room":""},{"number":1,"start":"08:15","end":"08:55","subject":"","room":""},{"number":2,"start":"09:05","end":"09:45","subject":"УК ИГ","room":"174"}]}
             """.trimIndent()
 
             val rawJson = if (ep.isGeminiNative) {
@@ -482,7 +512,7 @@ object PhotoScheduleParser {
                 })
             })
             add("generationConfig", JsonObject().apply {
-                addProperty("temperature", 0.1)
+                addProperty("temperature", 0.0)
                 if (jsonMode) addProperty("responseMimeType", "application/json")
             })
         }
@@ -517,7 +547,7 @@ object PhotoScheduleParser {
     ): String {
         val bodyObj = JsonObject().apply {
             addProperty("model", model)
-            addProperty("temperature", 0.1)
+            addProperty("temperature", 0.0)
             add("messages", JsonArray().apply {
                 add(JsonObject().apply {
                     addProperty("role", "user")
@@ -607,14 +637,17 @@ object PhotoScheduleParser {
         val lessons = arr.mapIndexedNotNull { idx, el ->
             if (!el.isJsonObject) return@mapIndexedNotNull null
             val o = el.asJsonObject
-            val subject = expandAbbreviation(o.get("subject")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty())
+            val subjectRaw = o.get("subject")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+            if (subjectRaw.isBlank() || subjectRaw == "-" || subjectRaw == "—" || subjectRaw.equals("пусто", true) || subjectRaw.equals("нет", true)) {
+                return@mapIndexedNotNull null
+            }
+            val subject = expandAbbreviation(subjectRaw)
             if (subject.isBlank()) return@mapIndexedNotNull null
             val number = o.get("number")?.takeIf { it.isJsonPrimitive }?.asInt ?: (idx + 1)
             val slot = DEFAULT_BELL_SLOTS[number]
             val start = normalizeTime(o.get("start")?.takeIf { it.isJsonPrimitive }?.asString) ?: slot?.first.orEmpty()
             val end = normalizeTime(o.get("end")?.takeIf { it.isJsonPrimitive }?.asString) ?: slot?.second.orEmpty()
-            val room = o.get("room")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
-                .let { if (it.equals("x", true) || it.equals("х", true) || it == "-") "" else it }
+            val room = normalizeRoom(o.get("room")?.takeIf { it.isJsonPrimitive }?.asString)
             CustomLesson(number = number, startTime = start, endTime = end, subject = subject, room = room)
         }.sortedBy { it.number }
 
@@ -701,7 +734,7 @@ object PhotoScheduleParser {
                 startTime = startTime,
                 endTime = endTime,
                 subject = cleanSubject,
-                room = room,
+                room = normalizeRoom(room),
             )
         }
 

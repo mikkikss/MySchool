@@ -121,7 +121,8 @@ object WidgetScheduleResolver {
         val now = LocalTime.now()
         val live = state.rows.firstOrNull { it.isLive }
         if (live != null) {
-            val roomPart = if (live.room.isNotBlank()) " • каб. ${live.room}" else ""
+            val roomLabel = PhotoScheduleParser.formatRoomLabel(live.room)
+            val roomPart = if (roomLabel.isNotBlank()) " • $roomLabel" else ""
             return "Сейчас: ${live.subject}$roomPart"
         }
 
