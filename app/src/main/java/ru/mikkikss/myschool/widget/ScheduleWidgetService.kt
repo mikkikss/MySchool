@@ -9,12 +9,15 @@ import android.widget.RemoteViewsService
 import ru.mikkikss.myschool.R
 
 class ScheduleWidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
-        ScheduleWidgetFactory(applicationContext)
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
+        val compact = intent.getBooleanExtra(ScheduleWidgetProvider.EXTRA_COMPACT_WIDTH, false)
+        return ScheduleWidgetFactory(applicationContext, compact)
+    }
 }
 
 private class ScheduleWidgetFactory(
     private val context: Context,
+    private val compactWidth: Boolean,
 ) : RemoteViewsService.RemoteViewsFactory {
 
     private var items: List<WidgetLessonRow> = emptyList()
@@ -37,24 +40,71 @@ private class ScheduleWidgetFactory(
         val views = RemoteViews(context.packageName, R.layout.widget_lesson_item)
         val row = items.getOrNull(position) ?: return views
 
-        views.setTextViewText(R.id.widget_item_start, row.startTime.ifBlank { "${row.number}" })
-        views.setTextViewText(R.id.widget_item_end, row.endTime)
+        val timeText = when {
+            compactWidth -> row.startTime.ifBlank { "${row.number}" }
+            row.startTime.isNotBlank() && row.endTime.isNotBlank() -> "${row.startTime}–${row.endTime}"
+            row.startTime.isNotBlank() -> row.startTime
+            else -> "${row.number} ур."
+        }
+        views.setTextViewText(R.id.widget_item_time, timeText)
         views.setTextViewText(R.id.widget_item_subject, row.subject)
-        views.setTextViewText(R.id.widget_item_meta, row.meta)
+
+        // Row background, bar color, text brightness, and live/next badge
+        when (row.timing) {
+            LessonTiming.LIVE -> {
+                views.setInt(R.id.widget_item_root, "setBackgroundResource", R.drawable.widget_item_bg_live)
+                views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#5C85FF"))
+                views.setTextColor(R.id.widget_item_time, Color.parseColor("#A8C4FF"))
+                views.setTextColor(R.id.widget_item_subject, Color.parseColor("#FFFFFF"))
+                if (!compactWidth) {
+                    views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
+                    views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_blue)
+                    views.setTextViewText(R.id.widget_item_tag, "Сейчас")
+                    views.setTextColor(R.id.widget_item_tag, Color.parseColor("#B5CEFF"))
+                } else {
+                    views.setViewVisibility(R.id.widget_item_tag, View.GONE)
+                }
+            }
+            LessonTiming.NEXT -> {
+                views.setInt(R.id.widget_item_root, "setBackgroundResource", R.drawable.widget_item_bg_next)
+                views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#38B2AC"))
+                views.setTextColor(R.id.widget_item_time, Color.parseColor("#81E6D9"))
+                views.setTextColor(R.id.widget_item_subject, Color.parseColor("#F4F6FB"))
+                if (!compactWidth) {
+                    views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
+                    views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_next)
+                    views.setTextViewText(R.id.widget_item_tag, "Далее")
+                    views.setTextColor(R.id.widget_item_tag, Color.parseColor("#81E6D9"))
+                } else {
+                    views.setViewVisibility(R.id.widget_item_tag, View.GONE)
+                }
+            }
+            LessonTiming.PASSED -> {
+                views.setInt(R.id.widget_item_root, "setBackgroundResource", R.drawable.widget_item_bg)
+                views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#343A4A"))
+                views.setTextColor(R.id.widget_item_time, Color.parseColor("#61697D"))
+                views.setTextColor(R.id.widget_item_subject, Color.parseColor("#7A8296"))
+                views.setViewVisibility(R.id.widget_item_tag, View.GONE)
+            }
+            LessonTiming.UPCOMING -> {
+                views.setInt(R.id.widget_item_root, "setBackgroundResource", R.drawable.widget_item_bg)
+                views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#4F5870"))
+                views.setTextColor(R.id.widget_item_time, Color.parseColor("#9AA3B8"))
+                views.setTextColor(R.id.widget_item_subject, Color.parseColor("#EAEFF9"))
+                views.setViewVisibility(R.id.widget_item_tag, View.GONE)
+            }
+        }
 
         if (row.room.isNotBlank()) {
             views.setViewVisibility(R.id.widget_item_room, View.VISIBLE)
             views.setTextViewText(R.id.widget_item_room, row.room)
+            views.setTextColor(
+                R.id.widget_item_room,
+                Color.parseColor(if (row.timing == LessonTiming.PASSED) "#788094" else "#DCE2F2"),
+            )
         } else {
             views.setViewVisibility(R.id.widget_item_room, View.GONE)
         }
-
-        val barColor = when {
-            row.isLive -> Color.parseColor("#5C85FF")
-            row.isPhotoSource -> Color.parseColor("#40C057")
-            else -> Color.parseColor("#4A5164")
-        }
-        views.setInt(R.id.widget_item_bar, "setBackgroundColor", barColor)
 
         views.setOnClickFillInIntent(R.id.widget_item_root, Intent())
         return views

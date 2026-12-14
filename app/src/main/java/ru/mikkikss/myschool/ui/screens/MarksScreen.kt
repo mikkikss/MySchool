@@ -1,6 +1,18 @@
 package ru.mikkikss.myschool.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -979,6 +992,7 @@ private data class EditableGrade(
     val weight: Int,
     val isSimulated: Boolean = false,
     val isEdited: Boolean = false,
+    val isRemoved: Boolean = false,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -999,10 +1013,11 @@ private fun SubjectCalculatorSheet(
         }
     }
     var selectedUid by remember(target) { mutableStateOf<Long?>(null) }
+    var lastSelectedGrade by remember(target) { mutableStateOf<EditableGrade?>(null) }
 
-    val grades = editableGrades.map { WeightedGrade(it.value, it.weight, it.isSimulated) }
-    val isModified = editableGrades.size != target.grades.size ||
-        editableGrades.any { it.isSimulated || it.isEdited }
+    val activeGrades = editableGrades.filter { !it.isRemoved }
+    val grades = activeGrades.map { WeightedGrade(it.value, it.weight, it.isSimulated) }
+    val isModified = editableGrades.any { it.isSimulated || it.isEdited || it.isRemoved }
 
     val avg = GradeCalculator.weightedAverage(grades)
     val predicted = GradeCalculator.predictFinalGrade(avg, threshold)
@@ -1013,6 +1028,7 @@ private fun SubjectCalculatorSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing))
             .padding(horizontal = 16.dp)
             .padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1110,7 +1126,9 @@ private fun SubjectCalculatorSheet(
 
         // Plain Russian Forecast Card
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing)),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         ) {
@@ -1151,7 +1169,7 @@ private fun SubjectCalculatorSheet(
             }
         }
 
-        // Editable grade tiles list (tap ANY grade to replace or remove!)
+        // Editable grade tiles list (tap ANY grade to replace or remove with smooth enter & exit!)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "Нажми на любую оценку, чтобы заменить или убрать её",
@@ -1159,39 +1177,63 @@ private fun SubjectCalculatorSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = tween(240, easing = FastOutSlowInEasing)),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 editableGrades.forEach { g ->
-                    val isSel = selectedUid == g.uid
-                    Box(
-                        modifier = if (isSel) {
-                            Modifier.border(2.dp, Palette.AccentBlue, RoundedCornerShape(13.dp))
-                        } else Modifier
-                    ) {
-                        MarkTile(
-                            value = g.value.toString(),
-                            weight = g.weight,
-                            size = 44.dp,
-                            onClick = {
-                                selectedUid = if (isSel) null else g.uid
-                            },
-                        )
-                        if (g.isSimulated || g.isEdited) {
+                    key(g.uid) {
+                        AnimatedVisibility(
+                            visible = !g.isRemoved,
+                            enter = scaleIn(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                initialScale = 0.65f,
+                            ) + fadeIn(tween(180)) + expandHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            ),
+                            exit = scaleOut(
+                                animationSpec = tween(210, easing = FastOutSlowInEasing),
+                                targetScale = 0.55f,
+                            ) + fadeOut(tween(160)) + shrinkHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            ),
+                        ) {
+                            val isSel = selectedUid == g.uid
+                            val borderColor by animateColorAsState(
+                                targetValue = if (isSel) Palette.AccentBlue else Color.Transparent,
+                                animationSpec = tween(180),
+                                label = "tile_border",
+                            )
                             Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(if (g.isSimulated) Palette.AccentBlue else Palette.MarkThree),
-                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.border(2.dp, borderColor, RoundedCornerShape(13.dp))
                             ) {
-                                Icon(
-                                    imageVector = if (g.isSimulated) Icons.Rounded.Close else Icons.Rounded.Edit,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(9.dp),
+                                MarkTile(
+                                    value = g.value.toString(),
+                                    weight = g.weight,
+                                    size = 44.dp,
+                                    onClick = {
+                                        selectedUid = if (isSel) null else g.uid
+                                    },
                                 )
+                                if (g.isSimulated || g.isEdited) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(if (g.isSimulated) Palette.AccentBlue else Palette.MarkThree),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (g.isSimulated) Icons.Rounded.Close else Icons.Rounded.Edit,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(9.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1199,111 +1241,131 @@ private fun SubjectCalculatorSheet(
             }
         }
 
-        // Inline selected grade editor (replace value, change weight, or delete)
-        val selIdx = editableGrades.indexOfFirst { it.uid == selectedUid }
-        AnimatedVisibility(visible = selIdx >= 0) {
-            if (selIdx >= 0) {
-                val sel = editableGrades[selIdx]
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Palette.AccentBlue.copy(alpha = 0.45f)),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+        // Inline selected grade editor with symmetric smooth enter & exit animations
+        val currentSel = editableGrades.firstOrNull { !it.isRemoved && it.uid == selectedUid }
+        if (currentSel != null) lastSelectedGrade = currentSel
+        val shownSel = currentSel ?: lastSelectedGrade
+
+        AnimatedVisibility(
+            visible = currentSel != null,
+            enter = expandVertically(
+                animationSpec = tween(250, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(tween(200)),
+            exit = shrinkVertically(
+                animationSpec = tween(230, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(tween(170)),
+        ) {
+            val sel = shownSel ?: return@AnimatedVisibility
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Palette.AccentBlue.copy(alpha = 0.45f)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Изменить оценку ${sel.value} (×${sel.weight})",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = Palette.MarkTwo.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable {
+                                    val liveIdx = editableGrades.indexOfFirst { it.uid == sel.uid && !it.isRemoved }
+                                    if (liveIdx >= 0) {
+                                        editableGrades[liveIdx] = editableGrades[liveIdx].copy(isRemoved = true)
+                                    }
+                                    selectedUid = null
+                                },
                         ) {
-                            Text(
-                                text = "Изменить оценку ${sel.value} (×${sel.weight})",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Rounded.Delete, null, tint = Palette.MarkTwo, modifier = Modifier.size(14.dp))
+                                Text("Убрать", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.MarkTwo)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Заменить:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        listOf(
+                            5 to Palette.MarkFive,
+                            4 to Palette.MarkFour,
+                            3 to Palette.MarkThree,
+                            2 to Palette.MarkTwo,
+                        ).forEach { (newVal, col) ->
+                            val active = sel.value == newVal
                             Surface(
-                                shape = RoundedCornerShape(9.dp),
-                                color = Palette.MarkTwo.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (active) col else col.copy(alpha = 0.16f),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable {
-                                        editableGrades.removeAt(selIdx)
-                                        selectedUid = null
+                                        val liveIdx = editableGrades.indexOfFirst { it.uid == sel.uid && !it.isRemoved }
+                                        if (liveIdx >= 0) {
+                                            editableGrades[liveIdx] = editableGrades[liveIdx].copy(value = newVal, isEdited = true)
+                                        }
                                     },
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Delete, null, tint = Palette.MarkTwo, modifier = Modifier.size(14.dp))
-                                    Text("Убрать", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.MarkTwo)
-                                }
+                                Text(
+                                    text = newVal.toString(),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) Color.White else col,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 7.dp),
+                                )
                             }
                         }
+                    }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text("Заменить:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            listOf(
-                                5 to Palette.MarkFive,
-                                4 to Palette.MarkFour,
-                                3 to Palette.MarkThree,
-                                2 to Palette.MarkTwo,
-                            ).forEach { (newVal, col) ->
-                                val active = sel.value == newVal
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (active) col else col.copy(alpha = 0.16f),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            editableGrades[selIdx] = sel.copy(value = newVal, isEdited = true)
-                                        },
-                                ) {
-                                    Text(
-                                        text = newVal.toString(),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (active) Color.White else col,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(vertical = 7.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Text("Вес:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            listOf(1, 2, 3, 4, 5).forEach { newW ->
-                                val active = sel.weight == newW
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = if (active) Palette.AccentBlue else MaterialTheme.colorScheme.surfaceContainer,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickable {
-                                            editableGrades[selIdx] = sel.copy(weight = newW, isEdited = true)
-                                        },
-                                ) {
-                                    Text(
-                                        text = "×$newW",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(vertical = 6.dp),
-                                    )
-                                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text("Вес:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        listOf(1, 2, 3, 4, 5).forEach { newW ->
+                            val active = sel.weight == newW
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (active) Palette.AccentBlue else MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        val liveIdx = editableGrades.indexOfFirst { it.uid == sel.uid && !it.isRemoved }
+                                        if (liveIdx >= 0) {
+                                            editableGrades[liveIdx] = editableGrades[liveIdx].copy(weight = newW, isEdited = true)
+                                        }
+                                    },
+                            ) {
+                                Text(
+                                    text = "×$newW",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                )
                             }
                         }
                     }

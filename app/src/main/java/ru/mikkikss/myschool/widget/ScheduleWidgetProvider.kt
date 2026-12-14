@@ -1,5 +1,6 @@
 package ru.mikkikss.myschool.widget
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -7,6 +8,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
 import ru.mikkikss.myschool.MainActivity
 import ru.mikkikss.myschool.R
@@ -14,8 +17,12 @@ import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.LocalStore
 import ru.mikkikss.myschool.data.PhotoScheduleParser
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+
+enum class LessonTiming { PASSED, LIVE, NEXT, UPCOMING }
 
 data class WidgetLessonRow(
     val number: Int,
@@ -23,16 +30,18 @@ data class WidgetLessonRow(
     val endTime: String,
     val subject: String,
     val room: String,
-    val meta: String,
-    val isLive: Boolean,
-    val isPhotoSource: Boolean,
+    val timing: LessonTiming,
 )
 
 data class WidgetDayState(
     val date: LocalDate,
     val isTomorrow: Boolean,
-    val isPhotoSource: Boolean,
     val rows: List<WidgetLessonRow>,
+    val activeScrollIndex: Int,
+    val leftStatus: String,
+    val rightStatus: String,
+    val isLiveNow: Boolean,
+    val nextTickMillis: Long?,
 )
 
 object WidgetScheduleResolver {
@@ -45,10 +54,9 @@ object WidgetScheduleResolver {
         val today = DateUtils.today()
         val todayState = buildForDate(today, isTomorrow = false, customMap = customMap, snap = snap)
 
-        // If today's lessons are already over or empty, automatically preview tomorrow!
         val now = LocalTime.now()
-        val lastEnd = todayState.rows.mapNotNull { runCatching { LocalTime.parse(it.endTime.padStart(5, '0')) }.getOrNull() }.maxOrNull()
-        val todayFinished = todayState.rows.isEmpty() || (lastEnd != null && now.isAfter(lastEnd.plusMinutes(10)))
+        val lastEnd = todayState.rows.mapNotNull { parseTime(it.endTime) }.maxOrNull()
+        val todayFinished = todayState.rows.isEmpty() || (lastEnd != null && now.isAfter(lastEnd.plusMinutes(5)))
         if (todayFinished) {
             val tomorrow = today.plusDays(1)
             val tomState = buildForDate(tomorrow, isTomorrow = true, customMap = customMap, snap = snap)
@@ -69,75 +77,186 @@ object WidgetScheduleResolver {
             .filter { it.startAt.startsWith(dateIso) }
             .sortedBy { it.startAt }
 
-        val custom = customMap[dateIso]
-        if (custom != null && custom.lessons.isNotEmpty()) {
-            val rows = custom.lessons.map { l ->
-                val matched = PhotoScheduleParser.matchDiaryEvent(l, diaryDay)
-                val hw = matched?.homework?.descriptions?.firstOrNull { it.isNotBlank() }
-                val live = !isTomorrow && isTimeInRange(now, l.startTime, l.endTime)
-                WidgetLessonRow(
-                    number = l.number,
-                    startTime = l.startTime,
-                    endTime = l.endTime,
-                    subject = l.subject,
-                    room = l.room,
-                    meta = hw ?: "${l.number} урок",
-                    isLive = live,
-                    isPhotoSource = true,
-                )
+        data class RawRow(val num: Int, val st: String, val en: String, val subj: String, val room: String)
+
+        val rawRows = run {
+            val custom = customMap[dateIso]
+            if (custom != null && custom.lessons.isNotEmpty()) {
+                custom.lessons.map { l ->
+                    RawRow(l.number, l.startTime, l.endTime, l.subject, PhotoScheduleParser.normalizeRoom(l.room))
+                }
+            } else {
+                diaryDay.mapIndexed { idx, ev ->
+                    RawRow(
+                        num = idx + 1,
+                        st = DateUtils.timeFromIso(ev.startAt),
+                        en = DateUtils.timeFromIso(ev.finishAt),
+                        subj = ev.subjectName ?: ev.title.orEmpty(),
+                        room = PhotoScheduleParser.normalizeRoom(ev.roomNumber),
+                    )
+                }
             }
-            return WidgetDayState(date = date, isTomorrow = isTomorrow, isPhotoSource = true, rows = rows)
         }
 
-        val rows = diaryDay.mapIndexed { idx, ev ->
-            val st = DateUtils.timeFromIso(ev.startAt)
-            val en = DateUtils.timeFromIso(ev.finishAt)
-            val hw = ev.homework?.descriptions?.firstOrNull { it.isNotBlank() }
-            val live = !isTomorrow && isTimeInRange(now, st, en)
-            WidgetLessonRow(
-                number = idx + 1,
-                startTime = st,
-                endTime = en,
-                subject = ev.subjectName ?: ev.title.orEmpty(),
-                room = ev.roomNumber.orEmpty(),
-                meta = hw ?: "${idx + 1} урок",
-                isLive = live,
-                isPhotoSource = false,
+        if (rawRows.isEmpty()) {
+            val dayLabel = "${DateUtils.shortDay(date)}, ${DateUtils.weekday(date)}"
+            return WidgetDayState(
+                date = date,
+                isTomorrow = isTomorrow,
+                rows = emptyList(),
+                activeScrollIndex = 0,
+                leftStatus = dayLabel,
+                rightStatus = "",
+                isLiveNow = false,
+                nextTickMillis = null,
             )
         }
-        return WidgetDayState(date = date, isTomorrow = isTomorrow, isPhotoSource = false, rows = rows)
-    }
 
-    private fun isTimeInRange(now: LocalTime, start: String, end: String): Boolean {
-        val s = runCatching { LocalTime.parse(start.padStart(5, '0')) }.getOrNull() ?: return false
-        val e = runCatching { LocalTime.parse(end.padStart(5, '0')) }.getOrNull() ?: return false
-        return !now.isBefore(s) && !now.isAfter(e)
-    }
-
-    fun buildSubtitle(state: WidgetDayState): String {
-        if (state.rows.isEmpty()) return "Уроков нет"
-        if (state.isTomorrow) return "Завтра • ${state.rows.size} ур."
-
-        val now = LocalTime.now()
-        val live = state.rows.firstOrNull { it.isLive }
-        if (live != null) {
-            val roomLabel = PhotoScheduleParser.formatRoomLabel(live.room)
-            val roomPart = if (roomLabel.isNotBlank()) " • $roomLabel" else ""
-            return "Сейчас: ${live.subject}$roomPart"
+        // Determine LIVE and NEXT indices
+        var liveIdx = -1
+        var nextIdx = -1
+        if (!isTomorrow) {
+            rawRows.forEachIndexed { idx, r ->
+                val s = parseTime(r.st)
+                val e = parseTime(r.en)
+                if (s != null && e != null) {
+                    if (!now.isBefore(s) && !now.isAfter(e)) {
+                        liveIdx = idx
+                    } else if (now.isBefore(s) && nextIdx == -1) {
+                        nextIdx = idx
+                    }
+                }
+            }
+            if (liveIdx >= 0 && liveIdx + 1 < rawRows.size) {
+                nextIdx = liveIdx + 1
+            }
+        } else {
+            nextIdx = 0
         }
 
-        val upcoming = state.rows.firstOrNull { row ->
-            val st = runCatching { LocalTime.parse(row.startTime.padStart(5, '0')) }.getOrNull()
-            st != null && st.isAfter(now)
+        val rows = rawRows.mapIndexed { idx, r ->
+            val timing = when {
+                isTomorrow -> if (idx == 0) LessonTiming.NEXT else LessonTiming.UPCOMING
+                idx == liveIdx -> LessonTiming.LIVE
+                idx == nextIdx -> LessonTiming.NEXT
+                else -> {
+                    val e = parseTime(r.en)
+                    if (e != null && now.isAfter(e)) LessonTiming.PASSED else LessonTiming.UPCOMING
+                }
+            }
+            WidgetLessonRow(
+                number = r.num,
+                startTime = r.st,
+                endTime = r.en,
+                subject = r.subj,
+                room = r.room,
+                timing = timing,
+            )
         }
-        if (upcoming != null) {
-            val st = LocalTime.parse(upcoming.startTime.padStart(5, '0'))
-            val mins = ChronoUnit.MINUTES.between(now, st).toInt()
-            return if (mins in 1..120) "Через $mins мин: ${upcoming.subject}"
-            else "Далее в ${upcoming.startTime}: ${upcoming.subject}"
+
+        val scrollIdx = when {
+            liveIdx >= 0 -> liveIdx
+            nextIdx >= 0 -> nextIdx
+            else -> 0
         }
-        return "Сегодня • ${state.rows.size} ур."
+
+        val (leftText, rightText) = buildStatusPair(date, isTomorrow, rows, liveIdx, nextIdx, now)
+        val nextTick = computeNextTickMillis(date, isTomorrow, rows, liveIdx, nextIdx)
+
+        return WidgetDayState(
+            date = date,
+            isTomorrow = isTomorrow,
+            rows = rows,
+            activeScrollIndex = scrollIdx,
+            leftStatus = leftText,
+            rightStatus = rightText,
+            isLiveNow = liveIdx >= 0,
+            nextTickMillis = nextTick,
+        )
     }
+
+    private fun buildStatusPair(
+        date: LocalDate,
+        isTomorrow: Boolean,
+        rows: List<WidgetLessonRow>,
+        liveIdx: Int,
+        nextIdx: Int,
+        now: LocalTime,
+    ): Pair<String, String> {
+        fun shortWithRoom(r: WidgetLessonRow): String {
+            return if (r.room.isNotBlank()) "${r.subject} (${r.room})" else r.subject
+        }
+
+        if (isTomorrow) {
+            val wd = DateUtils.weekday(date).replaceFirstChar { it.uppercase() }
+            val firstTime = rows.firstOrNull()?.startTime?.takeIf { it.isNotBlank() }
+            val right = buildString {
+                append("${rows.size} ур.")
+                if (firstTime != null) append(" • с $firstTime")
+            }
+            return "Завтра, $wd" to right
+        }
+
+        if (liveIdx >= 0) {
+            val cur = rows[liveIdx]
+            val end = parseTime(cur.endTime)
+            val leftMins = end?.let { ChronoUnit.MINUTES.between(now, it).toInt().coerceAtLeast(1) }
+            val leftStr = buildString {
+                append("Сейчас: ${shortWithRoom(cur)}")
+                if (leftMins != null) append(" • ${leftMins}м")
+            }
+            val rightStr = if (nextIdx in rows.indices) {
+                "Далее: ${shortWithRoom(rows[nextIdx])}"
+            } else {
+                "Последний"
+            }
+            return leftStr to rightStr
+        }
+
+        if (nextIdx >= 0) {
+            val nxt = rows[nextIdx]
+            val st = parseTime(nxt.startTime)
+            val mins = st?.let { ChronoUnit.MINUTES.between(now, it).toInt() }
+            val leftStr = when {
+                mins != null && mins in 1..90 -> "Через ${mins}м: ${shortWithRoom(nxt)}"
+                nxt.startTime.isNotBlank() -> "В ${nxt.startTime}: ${shortWithRoom(nxt)}"
+                else -> "Далее: ${shortWithRoom(nxt)}"
+            }
+            val after = rows.getOrNull(nextIdx + 1)
+            val rightStr = if (after != null) "Затем: ${after.subject}" else "${rows.size} ур."
+            return leftStr to rightStr
+        }
+
+        return "${DateUtils.shortDay(date)}" to "${rows.size} ур."
+    }
+
+    private fun computeNextTickMillis(
+        date: LocalDate,
+        isTomorrow: Boolean,
+        rows: List<WidgetLessonRow>,
+        liveIdx: Int,
+        nextIdx: Int,
+    ): Long? {
+        if (isTomorrow) return null
+        val targetTime = when {
+            liveIdx >= 0 -> parseTime(rows[liveIdx].endTime)?.plusMinutes(1)
+            nextIdx >= 0 -> parseTime(rows[nextIdx].startTime)
+            else -> null
+        } ?: return null
+
+        val targetMillis = LocalDateTime.of(date, targetTime)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val nowMs = System.currentTimeMillis()
+        // Schedule next auto-update in 1..25 minutes so "Сейчас / Далее" stays accurate
+        val minTick = nowMs + 60_000L
+        val maxTick = nowMs + 15 * 60_000L
+        return targetMillis.coerceIn(minTick, maxTick)
+    }
+
+    private fun parseTime(raw: String): LocalTime? =
+        runCatching { LocalTime.parse(raw.trim().padStart(5, '0')) }.getOrNull()
 }
 
 class ScheduleWidgetProvider : AppWidgetProvider() {
@@ -146,6 +265,17 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         for (widgetId in appWidgetIds) {
             updateOneWidget(context, appWidgetManager, widgetId)
         }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_lessons_list)
+        updateOneWidget(context, appWidgetManager, appWidgetId)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -157,6 +287,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_REFRESH = "ru.mikkikss.myschool.widget.ACTION_REFRESH"
+        const val EXTRA_COMPACT_WIDTH = "compact_width"
 
         fun refreshAll(context: Context) {
             runCatching {
@@ -174,19 +305,34 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
         private fun updateOneWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
             val state = WidgetScheduleResolver.resolve(context)
+            val opts = mgr.getAppWidgetOptions(widgetId)
+            val minWidthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
+            val minHeightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+            val isNarrow = minWidthDp in 1..225
+            val isVeryShort = minHeightDp in 1..95
+
             val views = RemoteViews(context.packageName, R.layout.widget_schedule)
 
-            val dayTitle = buildString {
-                if (state.isTomorrow) append("Завтра • ")
-                append(DateUtils.shortDay(state.date))
-                append(", ")
-                append(DateUtils.weekday(state.date).replaceFirstChar { it.uppercase() })
-            }
-            views.setTextViewText(R.id.widget_title, dayTitle)
-            views.setTextViewText(R.id.widget_subtitle, WidgetScheduleResolver.buildSubtitle(state))
-            views.setTextViewText(R.id.widget_source_badge, if (state.isPhotoSource) "По фото" else "Дневник")
+            // Responsive padding for landscape / tight 4x2 / tall 4x4
+            val density = context.resources.displayMetrics.density
+            val padH = ((if (isNarrow) 8 else 10) * density).toInt()
+            val padV = ((if (isVeryShort) 5 else 8) * density).toInt()
+            views.setViewPadding(R.id.widget_root, padH, padV, padH, padV)
 
-            // Open app when tapping header or any list item
+            views.setTextViewText(R.id.widget_now_text, state.leftStatus)
+            views.setTextColor(
+                R.id.widget_now_text,
+                android.graphics.Color.parseColor(if (state.isLiveNow) "#94B6FF" else "#7DD3C8"),
+            )
+
+            if (state.rightStatus.isNotBlank() && !isNarrow) {
+                views.setViewVisibility(R.id.widget_next_text, View.VISIBLE)
+                views.setTextViewText(R.id.widget_next_text, state.rightStatus)
+            } else {
+                views.setViewVisibility(R.id.widget_next_text, View.GONE)
+            }
+
+            // Open app directly when tapping anywhere on the widget
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -196,31 +342,43 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 openAppIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            views.setOnClickPendingIntent(R.id.widget_header, openPi)
+            views.setOnClickPendingIntent(R.id.widget_status_bar, openPi)
+            views.setOnClickPendingIntent(R.id.widget_empty, openPi)
             views.setPendingIntentTemplate(R.id.widget_lessons_list, openPi)
 
-            // Refresh button
-            val refreshIntent = Intent(context, ScheduleWidgetProvider::class.java).apply {
-                action = ACTION_REFRESH
-            }
-            val refreshPi = PendingIntent.getBroadcast(
-                context,
-                widgetId + 1000,
-                refreshIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
-
-            // Bind RemoteViewsService for scrollable lesson list
+            // Bind RemoteViewsService for compact high-density scrollable lesson list
             val svcIntent = Intent(context, ScheduleWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
+                putExtra(EXTRA_COMPACT_WIDTH, isNarrow)
+                data = Uri.parse("myschool://widget/$widgetId/$isNarrow")
             }
             @Suppress("DEPRECATION")
             views.setRemoteAdapter(R.id.widget_lessons_list, svcIntent)
             views.setEmptyView(R.id.widget_lessons_list, R.id.widget_empty)
+            if (state.activeScrollIndex > 0) {
+                views.setScrollPosition(R.id.widget_lessons_list, state.activeScrollIndex)
+            }
 
             mgr.updateAppWidget(widgetId, views)
+
+            // Schedule lightweight next-bell update so "Сейчас / Далее" flips automatically
+            state.nextTickMillis?.let { tickAt ->
+                scheduleAutoTick(context, tickAt)
+            }
+        }
+
+        private fun scheduleAutoTick(context: Context, triggerAtMillis: Long) {
+            runCatching {
+                val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val i = Intent(context, ScheduleWidgetProvider::class.java).apply { action = ACTION_REFRESH }
+                val pi = PendingIntent.getBroadcast(
+                    context,
+                    7741,
+                    i,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                alarm.set(AlarmManager.RTC, triggerAtMillis, pi)
+            }
         }
     }
 }
