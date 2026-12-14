@@ -3,6 +3,7 @@ package ru.mikkikss.myschool.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import android.util.Base64
 import com.google.gson.Gson
@@ -17,6 +18,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -26,14 +30,51 @@ data class ParsedScheduleResult(
     val lessons: List<CustomLesson>,
 )
 
+data class AiModelInfo(
+    val id: String,
+    val displayName: String,
+    val supportsVision: Boolean,
+    val isFree: Boolean = false,
+)
+
+data class AiResolvedEndpoint(
+    val providerName: String,
+    val isGeminiNative: Boolean,
+    val baseUrl: String,
+    val defaultModel: String,
+)
+
+data class AiModelsDiscoveryResult(
+    val endpoint: AiResolvedEndpoint,
+    val models: List<AiModelInfo>,
+    val latencyMs: Long,
+)
+
+data class AiModelTestResult(
+    val modelId: String,
+    val ok: Boolean,
+    val supportsVision: Boolean,
+    val latencyMs: Long,
+    val message: String,
+)
+
 object PhotoScheduleParser {
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val aiClient by lazy {
+
+    private val fastClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val visionClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
             .build()
     }
 
@@ -85,6 +126,257 @@ object PhotoScheduleParser {
         return trimmed
     }
 
+    /**
+     * Auto-detects provider, normalized base URL, protocol (Gemini native vs OpenAI-compatible),
+     * and recommended default vision model from the user's API key and optional custom base URL.
+     */
+    fun resolveEndpoint(apiKey: String, customBaseUrl: String = ""): AiResolvedEndpoint {
+        val key = apiKey.trim()
+        var url = customBaseUrl.trim()
+
+        if (url.isNotBlank()) {
+            if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
+                url = "https://$url"
+            }
+            url = url
+                .trimEnd('/')
+                .removeSuffix("/chat/completions")
+                .removeSuffix("/models")
+                .trimEnd('/')
+
+            val lower = url.lowercase(Locale.ROOT)
+            val isGeminiNative = lower.contains("generativelanguage.googleapis.com") && !lower.contains("/openai")
+            val finalBase = if (isGeminiNative) {
+                if (lower.endsWith("/v1beta") || lower.endsWith("/v1")) url else "$url/v1beta"
+            } else {
+                url
+            }
+            val provider = when {
+                lower.contains("openrouter.ai") -> "OpenRouter"
+                lower.contains("generativelanguage.googleapis.com") -> "Google Gemini"
+                lower.contains("api.groq.com") -> "Groq"
+                lower.contains("api.openai.com") -> "OpenAI"
+                lower.contains("proxyapi.ru") -> "ProxyAPI"
+                lower.contains("vsegpt.ru") -> "VseGPT"
+                lower.contains("mistral.ai") -> "Mistral"
+                lower.contains("deepseek.com") -> "DeepSeek"
+                else -> runCatching { java.net.URI(finalBase).host ?: "Свой сервер" }.getOrDefault("Свой сервер")
+            }
+            val defaultModel = when (provider) {
+                "Google Gemini" -> "gemini-2.5-flash"
+                "OpenRouter" -> "google/gemini-2.5-flash"
+                "Groq" -> "meta-llama/llama-4-scout-17b-16e-instruct"
+                "Mistral" -> "pixtral-12b-2409"
+                else -> "gpt-4o-mini"
+            }
+            return AiResolvedEndpoint(provider, isGeminiNative, finalBase, defaultModel)
+        }
+
+        return when {
+            key.startsWith("AIza") -> AiResolvedEndpoint(
+                providerName = "Google Gemini",
+                isGeminiNative = true,
+                baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+                defaultModel = "gemini-2.5-flash",
+            )
+            key.startsWith("sk-or-") -> AiResolvedEndpoint(
+                providerName = "OpenRouter",
+                isGeminiNative = false,
+                baseUrl = "https://openrouter.ai/api/v1",
+                defaultModel = "google/gemini-2.5-flash",
+            )
+            key.startsWith("gsk_") -> AiResolvedEndpoint(
+                providerName = "Groq",
+                isGeminiNative = false,
+                baseUrl = "https://api.groq.com/openai/v1",
+                defaultModel = "meta-llama/llama-4-scout-17b-16e-instruct",
+            )
+            else -> AiResolvedEndpoint(
+                providerName = "OpenAI",
+                isGeminiNative = false,
+                baseUrl = "https://api.openai.com/v1",
+                defaultModel = "gpt-4o-mini",
+            )
+        }
+    }
+
+    /**
+     * Queries the provider's `/models` endpoint to discover every model available to this token/URL,
+     * tagging vision-capable and free models automatically.
+     */
+    suspend fun fetchAvailableModels(
+        apiKey: String,
+        customBaseUrl: String = "",
+    ): Result<AiModelsDiscoveryResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isBlank() && customBaseUrl.isBlank()) {
+                error("Введи API-ключ или ссылку на сервер")
+            }
+            val ep = resolveEndpoint(cleanKey, customBaseUrl)
+            val t0 = System.currentTimeMillis()
+
+            val models = if (ep.isGeminiNative) {
+                fetchGeminiModels(ep.baseUrl, cleanKey)
+            } else {
+                fetchOpenAiModels(ep.baseUrl, cleanKey)
+            }
+
+            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            val sorted = models
+                .distinctBy { it.id }
+                .sortedWith(
+                    compareByDescending<AiModelInfo> { it.supportsVision }
+                        .thenByDescending { it.isFree }
+                        .thenBy { it.id }
+                )
+            if (sorted.isEmpty()) error("Сервер ответил, но список моделей пуст")
+            AiModelsDiscoveryResult(endpoint = ep, models = sorted, latencyMs = elapsed)
+        }.recoverCatching { e ->
+            throw Exception(friendlyNetworkError(e))
+        }
+    }
+
+    private fun fetchGeminiModels(baseUrl: String, apiKey: String): List<AiModelInfo> {
+        val url = "${baseUrl.trimEnd('/')}/models?key=$apiKey&pageSize=100"
+        val req = Request.Builder().url(url).get().build()
+        fastClient.newCall(req).execute().use { resp ->
+            val str = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw Exception(extractHttpError(resp.code, str))
+            val obj = gson.fromJson(str, JsonObject::class.java)
+            val arr = obj?.getAsJsonArray("models") ?: JsonArray()
+            return arr.mapNotNull { el ->
+                if (!el.isJsonObject) return@mapNotNull null
+                val m = el.asJsonObject
+                val methods = m.getAsJsonArray("supportedGenerationMethods")
+                    ?.mapNotNull { it.takeIf { p -> p.isJsonPrimitive }?.asString }
+                    .orEmpty()
+                if (methods.isNotEmpty() && "generateContent" !in methods) return@mapNotNull null
+                val id = m.get("name")?.asString?.removePrefix("models/")?.trim().orEmpty()
+                if (id.isBlank() || id.contains("embedding", true) || id.contains("aqa", true)) return@mapNotNull null
+                val display = m.get("displayName")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty().ifBlank { id }
+                AiModelInfo(
+                    id = id,
+                    displayName = display,
+                    supportsVision = isLikelyVisionModel(id),
+                    isFree = id.contains("flash", true),
+                )
+            }
+        }
+    }
+
+    private fun fetchOpenAiModels(baseUrl: String, apiKey: String): List<AiModelInfo> {
+        val url = "${baseUrl.trimEnd('/')}/models"
+        val rb = Request.Builder().url(url).get()
+            .header("HTTP-Referer", "https://github.com/mikkikss/MySchool")
+            .header("X-Title", "MySchool M3")
+        if (apiKey.isNotBlank()) rb.header("Authorization", "Bearer $apiKey")
+
+        fastClient.newCall(rb.build()).execute().use { resp ->
+            val str = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw Exception(extractHttpError(resp.code, str))
+            val root = gson.fromJson(str, com.google.gson.JsonElement::class.java)
+            val arr = when {
+                root == null || root.isJsonNull -> JsonArray()
+                root.isJsonArray -> root.asJsonArray
+                root.isJsonObject -> root.asJsonObject.getAsJsonArray("data")
+                    ?: root.asJsonObject.getAsJsonArray("models")
+                    ?: JsonArray()
+                else -> JsonArray()
+            }
+            return arr.mapNotNull { el ->
+                if (!el.isJsonObject) return@mapNotNull null
+                val m = el.asJsonObject
+                val id = m.get("id")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                if (id.isBlank()) return@mapNotNull null
+                val name = m.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty().ifBlank { id }
+
+                // OpenRouter explicitly provides architecture.input_modalities
+                val modalities = m.getAsJsonObject("architecture")
+                    ?.getAsJsonArray("input_modalities")
+                    ?.mapNotNull { it.takeIf { p -> p.isJsonPrimitive }?.asString?.lowercase(Locale.ROOT) }
+                val vision = if (modalities != null && modalities.isNotEmpty()) {
+                    "image" in modalities
+                } else {
+                    isLikelyVisionModel(id)
+                }
+
+                val promptPrice = m.getAsJsonObject("pricing")?.get("prompt")?.takeIf { it.isJsonPrimitive }?.asString
+                val isFree = id.endsWith(":free", true) || promptPrice == "0" || promptPrice == "0.0"
+
+                AiModelInfo(
+                    id = id,
+                    displayName = name,
+                    supportsVision = vision,
+                    isFree = isFree,
+                )
+            }
+        }
+    }
+
+    /**
+     * Live-tests a specific model with a tiny synthetic 16x16 JPEG image to prove
+     * BOTH connectivity AND vision/photo recognition support right now.
+     */
+    suspend fun testModel(
+        apiKey: String,
+        customBaseUrl: String,
+        modelId: String,
+    ): AiModelTestResult = withContext(Dispatchers.IO) {
+        val ep = resolveEndpoint(apiKey, customBaseUrl)
+        val model = modelId.trim().ifBlank { ep.defaultModel }
+        val t0 = System.currentTimeMillis()
+        try {
+            val tinyJpeg = buildTinyTestJpegBase64()
+            val prompt = "Ответь ровно одним словом: OK"
+            val answer = if (ep.isGeminiNative) {
+                callGeminiVision(ep.baseUrl, apiKey.trim(), model, prompt, tinyJpeg, client = fastClient, jsonMode = false)
+            } else {
+                callOpenAiCompatibleVision("${ep.baseUrl}/chat/completions", apiKey.trim(), model, prompt, tinyJpeg, client = fastClient)
+            }
+            val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            AiModelTestResult(
+                modelId = model,
+                ok = answer.isNotBlank(),
+                supportsVision = true,
+                latencyMs = ms,
+                message = "Работает с фото • ${ms} мс",
+            )
+        } catch (e: Exception) {
+            val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            val msg = friendlyNetworkError(e)
+            AiModelTestResult(
+                modelId = model,
+                ok = false,
+                supportsVision = false,
+                latencyMs = ms,
+                message = msg,
+            )
+        }
+    }
+
+    private fun buildTinyTestJpegBase64(): String {
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        bmp.recycle()
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
+    internal fun isLikelyVisionModel(id: String): Boolean {
+        val l = id.lowercase(Locale.ROOT)
+        if (l.contains("embed") || l.contains("whisper") || l.contains("tts") || l.contains("audio") || l.contains("moderation") || l.contains("imagen")) {
+            return false
+        }
+        return listOf(
+            "gemini", "gpt-4o", "gpt-4.1", "gpt-5", "o3", "o4",
+            "claude-3", "claude-4", "claude-sonnet", "claude-opus", "claude-haiku",
+            "llama-4", "vision", "-vl", "pixtral", "gemma-3", "grok-2-vision", "grok-4",
+            "mistral-small-3", "nova-lite", "nova-pro", "internvl", "minicpm-v",
+        ).any { l.contains(it) }
+    }
+
     suspend fun saveCompressedPhoto(context: Context, uri: Uri, destFile: File): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -94,7 +386,7 @@ object PhotoScheduleParser {
                 BitmapFactory.decodeByteArray(inputBytes, 0, inputBytes.size, bounds)
                 val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
                 var sample = 1
-                while (maxSide / sample > 2000) sample *= 2
+                while (maxSide / sample > 1800) sample *= 2
 
                 val decoded = BitmapFactory.decodeByteArray(
                     inputBytes,
@@ -103,8 +395,8 @@ object PhotoScheduleParser {
                     BitmapFactory.Options().apply { inSampleSize = sample }
                 ) ?: error("Неподдерживаемый формат фото")
 
-                val scaled = if (maxOf(decoded.width, decoded.height) > 1600) {
-                    val ratio = 1600f / maxOf(decoded.width, decoded.height)
+                val scaled = if (maxOf(decoded.width, decoded.height) > 1400) {
+                    val ratio = 1400f / maxOf(decoded.width, decoded.height)
                     val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
                     val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
                     Bitmap.createScaledBitmap(decoded, w, h, true).also {
@@ -114,17 +406,13 @@ object PhotoScheduleParser {
 
                 destFile.parentFile?.mkdirs()
                 FileOutputStream(destFile).use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 84, out)
                 }
                 scaled.recycle()
                 destFile
             }
         }
 
-    /**
-     * AI vision recognition for Russian school schedule photos (Excel tables, boards, chats).
-     * Automatically detects Gemini (`AIza...`), OpenRouter (`sk-or-...`), Groq (`gsk_...`), or custom OpenAI-compatible endpoints.
-     */
     suspend fun parseFromPhotoWithAi(
         photoFile: File,
         className: String,
@@ -135,11 +423,16 @@ object PhotoScheduleParser {
     ): Result<ParsedScheduleResult> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanKey = apiKey.trim()
-            if (cleanKey.isBlank()) error("Добавь API-ключ для распознавания по фото")
+            if (cleanKey.isBlank() && customBaseUrl.isBlank()) {
+                error("Настрой API-ключ и модель в Настройки → ИИ")
+            }
             if (!photoFile.exists()) error("Файл фото не найден")
 
+            val ep = resolveEndpoint(cleanKey, customBaseUrl)
+            val model = customModel.trim().ifBlank { ep.defaultModel }
             val b64 = Base64.encodeToString(photoFile.readBytes(), Base64.NO_WRAP)
             val targetClass = className.trim().ifBlank { "9А" }
+
             val prompt = """
                 На фото — таблица или список школьного расписания уроков.
                 1. Определи дату расписания (если указана на фото, например "14.12.2026" -> "2026-12-14"; иначе верни "$fallbackDateIso").
@@ -153,27 +446,27 @@ object PhotoScheduleParser {
                 {"date":"YYYY-MM-DD","lessons":[{"number":0,"start":"07:55","end":"08:10","subject":"Разговоры о важном","room":""}]}
             """.trimIndent()
 
-            val rawJson = if (cleanKey.startsWith("AIza") && customBaseUrl.isBlank()) {
-                callGeminiVision(cleanKey, customModel.ifBlank { "gemini-2.5-flash" }, prompt, b64)
+            val rawJson = if (ep.isGeminiNative) {
+                callGeminiVision(ep.baseUrl, cleanKey, model, prompt, b64, client = visionClient, jsonMode = true)
             } else {
-                val (url, defaultModel) = when {
-                    customBaseUrl.isNotBlank() -> {
-                        val trimmed = customBaseUrl.trimEnd('/')
-                        val full = if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
-                        full to "gpt-4o-mini"
-                    }
-                    cleanKey.startsWith("sk-or-") -> "https://openrouter.ai/api/v1/chat/completions" to "google/gemini-2.5-flash"
-                    cleanKey.startsWith("gsk_") -> "https://api.groq.com/openai/v1/chat/completions" to "meta-llama/llama-4-scout-17b-16e-instruct"
-                    else -> "https://api.openai.com/v1/chat/completions" to "gpt-4o-mini"
-                }
-                callOpenAiCompatibleVision(url, cleanKey, customModel.ifBlank { defaultModel }, prompt, b64)
+                callOpenAiCompatibleVision("${ep.baseUrl}/chat/completions", cleanKey, model, prompt, b64, client = visionClient)
             }
 
             parseAiJsonPayload(rawJson, fallbackDateIso)
+        }.recoverCatching { e ->
+            throw Exception(friendlyNetworkError(e))
         }
     }
 
-    private fun callGeminiVision(apiKey: String, model: String, prompt: String, base64Jpeg: String): String {
+    private fun callGeminiVision(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        prompt: String,
+        base64Jpeg: String,
+        client: OkHttpClient,
+        jsonMode: Boolean,
+    ): String {
         val bodyObj = JsonObject().apply {
             add("contents", JsonArray().apply {
                 add(JsonObject().apply {
@@ -190,24 +483,20 @@ object PhotoScheduleParser {
             })
             add("generationConfig", JsonObject().apply {
                 addProperty("temperature", 0.1)
-                addProperty("responseMimeType", "application/json")
+                if (jsonMode) addProperty("responseMimeType", "application/json")
             })
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val cleanModel = model.removePrefix("models/")
+        val url = "${baseUrl.trimEnd('/')}/models/$cleanModel:generateContent?key=$apiKey"
         val req = Request.Builder()
             .url(url)
             .post(gson.toJson(bodyObj).toRequestBody(jsonMediaType))
             .build()
 
-        aiClient.newCall(req).execute().use { resp ->
+        client.newCall(req).execute().use { resp ->
             val str = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                val msg = runCatching {
-                    gson.fromJson(str, JsonObject::class.java)?.getAsJsonObject("error")?.get("message")?.asString
-                }.getOrNull() ?: "HTTP ${resp.code}"
-                error("Ошибка Gemini API: $msg")
-            }
+            if (!resp.isSuccessful) throw Exception(extractHttpError(resp.code, str))
             val root = gson.fromJson(str, JsonObject::class.java)
             return root
                 ?.getAsJsonArray("candidates")?.firstOrNull()?.asJsonObject
@@ -224,6 +513,7 @@ object PhotoScheduleParser {
         model: String,
         prompt: String,
         base64Jpeg: String,
+        client: OkHttpClient,
     ): String {
         val bodyObj = JsonObject().apply {
             addProperty("model", model)
@@ -247,29 +537,56 @@ object PhotoScheduleParser {
             })
         }
 
-        val req = Request.Builder()
+        val rb = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer $apiKey")
             .header("HTTP-Referer", "https://github.com/mikkikss/MySchool")
             .header("X-Title", "MySchool M3")
             .post(gson.toJson(bodyObj).toRequestBody(jsonMediaType))
-            .build()
+        if (apiKey.isNotBlank()) rb.header("Authorization", "Bearer $apiKey")
 
-        aiClient.newCall(req).execute().use { resp ->
+        client.newCall(rb.build()).execute().use { resp ->
             val str = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                val msg = runCatching {
-                    gson.fromJson(str, JsonObject::class.java)?.getAsJsonObject("error")?.get("message")?.asString
-                }.getOrNull() ?: "HTTP ${resp.code}"
-                error("Ошибка ИИ API: $msg")
-            }
+            if (!resp.isSuccessful) throw Exception(extractHttpError(resp.code, str))
             val root = gson.fromJson(str, JsonObject::class.java)
-            return root
+            val contentEl = root
                 ?.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
                 ?.getAsJsonObject("message")
-                ?.get("content")?.asString
-                ?: error("Пустой ответ от ИИ")
+                ?.get("content")
+            return when {
+                contentEl == null || contentEl.isJsonNull -> error("Пустой ответ от ИИ")
+                contentEl.isJsonPrimitive -> contentEl.asString
+                contentEl.isJsonArray -> contentEl.asJsonArray.mapNotNull {
+                    it.takeIf { p -> p.isJsonObject }?.asJsonObject?.get("text")?.asString
+                }.joinToString("\n")
+                else -> error("Неподдерживаемый формат ответа ИИ")
+            }
         }
+    }
+
+    private fun extractHttpError(code: Int, body: String): String {
+        val serverMsg = runCatching {
+            val o = gson.fromJson(body, JsonObject::class.java)
+            val err = o?.get("error")
+            when {
+                err != null && err.isJsonObject -> err.asJsonObject.get("message")?.asString
+                err != null && err.isJsonPrimitive -> err.asString
+                else -> o?.get("message")?.asString
+            }
+        }.getOrNull()?.take(140)
+
+        return when (code) {
+            401, 403 -> "Неверный ключ или нет доступа (HTTP $code)" + if (!serverMsg.isNullOrBlank()) ": $serverMsg" else ""
+            404 -> "Модель или ссылка не найдены (HTTP 404)" + if (!serverMsg.isNullOrBlank()) ": $serverMsg" else ""
+            429 -> "Лимит запросов исчерпан (HTTP 429)" + if (!serverMsg.isNullOrBlank()) ": $serverMsg" else ""
+            else -> "Ошибка сервера HTTP $code" + if (!serverMsg.isNullOrBlank()) ": $serverMsg" else ""
+        }
+    }
+
+    private fun friendlyNetworkError(e: Throwable): String = when (e) {
+        is SocketTimeoutException -> "Сервер не отвечает (таймаут). Если это Google Gemini в РФ — нужен VPN, OpenRouter или прокси-ссылка."
+        is ConnectException -> "Не удалось подключиться к серверу. Проверь ссылку API или VPN."
+        is UnknownHostException -> "Сервер не найден. Проверь интернет или правильность ссылки."
+        else -> e.localizedMessage ?: "Неизвестная ошибка сети"
     }
 
     internal fun parseAiJsonPayload(rawText: String, fallbackDateIso: String): ParsedScheduleResult {
@@ -305,14 +622,6 @@ object PhotoScheduleParser {
         return ParsedScheduleResult(dateIso = dateIso, lessons = lessons)
     }
 
-    /**
-     * Fast 100% offline parser for schedules pasted from class chats (Telegram/VK/WhatsApp).
-     * Supports formats like:
-     *   "14.12.2026"
-     *   "2. УК ИГ 174"
-     *   "3) Физика каб. 318"
-     *   "10:55-11:35 Рус.яз (326)"
-     */
     fun parseFromText(rawText: String, fallbackDateIso: String): ParsedScheduleResult {
         var detectedDate = fallbackDateIso
         val dateRegex = Regex("""(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?""")
@@ -326,7 +635,6 @@ object PhotoScheduleParser {
         var autoNum = 1
 
         for (line in lines) {
-            // Skip header lines containing date like "Расписание на 14.12.2026"
             val dm = dateRegex.find(line)
             if (dm != null && (line.lowercase(Locale.ROOT).contains("расписан") || line.length <= 22) && !timeRangeRegex.containsMatchIn(line)) {
                 val day = dm.groupValues[1].toIntOrNull()
@@ -406,10 +714,6 @@ object PhotoScheduleParser {
         return "${m.groupValues[1].padStart(2, '0')}:${m.groupValues[2]}"
     }
 
-    /**
-     * Fuzzy-matches a custom photo-schedule lesson with the closest electronic diary event
-     * so homework and marks from the diary automatically show up on the photo schedule!
-     */
     fun matchDiaryEvent(lesson: CustomLesson, dayEvents: List<ScheduleEvent>): ScheduleEvent? {
         val target = normalizeSubjectKey(lesson.subject)
         if (target.length < 2) return null

@@ -68,6 +68,7 @@ data class MainUiState(
     val marksSubTabIndex: Int = 0, // 0=По предмету, 1=По дате, 2=Калькулятор
     val settings: AppSettings = AppSettings(),
     val showSettings: Boolean = false,
+    val settingsOpenAiPage: Boolean = false,
     val authWebOverlay: AuthWebOverlay? = null,
     val authExchanging: Boolean = false,
     val authError: String? = null,
@@ -276,7 +277,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSettingsVisible(visible: Boolean) {
-        _uiState.update { it.copy(showSettings = visible) }
+        _uiState.update { it.copy(showSettings = visible, settingsOpenAiPage = if (!visible) false else it.settingsOpenAiPage) }
+    }
+
+    fun openAiSettings() {
+        _uiState.update { it.copy(showSettings = true, settingsOpenAiPage = true) }
     }
 
     fun openMaterialWeb(title: String, url: String) {

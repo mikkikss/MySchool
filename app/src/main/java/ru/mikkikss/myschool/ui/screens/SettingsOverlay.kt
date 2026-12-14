@@ -2,15 +2,19 @@ package ru.mikkikss.myschool.ui.screens
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,14 +33,23 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -52,9 +65,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,16 +81,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
+import kotlinx.coroutines.launch
 import ru.mikkikss.myschool.BuildConfig
 import ru.mikkikss.myschool.R
+import ru.mikkikss.myschool.data.AiModelInfo
+import ru.mikkikss.myschool.data.AiModelTestResult
+import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.ThemeMode
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
+import ru.mikkikss.myschool.ui.components.MarkTile
 import ru.mikkikss.myschool.ui.theme.Palette
 
 private const val REPO_URL = "https://github.com/mikkikss/MySchool"
@@ -84,6 +106,7 @@ private const val ISSUES_URL = "$REPO_URL/issues"
 private enum class SettingsPage(val title: String) {
     ROOT("Настройки"),
     GENERAL("Общие"),
+    AI("ИИ и распознавание"),
     NOTIFICATIONS("Уведомления"),
     APPEARANCE("Внешний вид"),
     ABOUT("О приложении"),
@@ -97,7 +120,12 @@ fun SettingsOverlay(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    var page by remember { mutableStateOf(SettingsPage.ROOT) }
+    var page by remember {
+        mutableStateOf(if (uiState.settingsOpenAiPage) SettingsPage.AI else SettingsPage.ROOT)
+    }
+    LaunchedEffect(uiState.settingsOpenAiPage) {
+        if (uiState.settingsOpenAiPage) page = SettingsPage.AI
+    }
     val settings = uiState.settings
 
     Dialog(
@@ -169,10 +197,22 @@ fun SettingsOverlay(
                             SettingsCategoryCard(Icons.Rounded.Settings, "Общие", "Расписание, перемены, порог округления") {
                                 page = SettingsPage.GENERAL
                             }
+                            val aiSummary = remember(settings.aiApiKey, settings.aiBaseUrl, settings.aiModel) {
+                                if (settings.aiApiKey.isBlank() && settings.aiBaseUrl.isBlank()) {
+                                    "Токен, ссылка API, список и тест моделей"
+                                } else {
+                                    val ep = PhotoScheduleParser.resolveEndpoint(settings.aiApiKey, settings.aiBaseUrl)
+                                    val m = settings.aiModel.ifBlank { ep.defaultModel }
+                                    "${ep.providerName} • $m"
+                                }
+                            }
+                            SettingsCategoryCard(Icons.Rounded.AutoAwesome, "ИИ и распознавание", aiSummary) {
+                                page = SettingsPage.AI
+                            }
                             SettingsCategoryCard(Icons.Rounded.Notifications, "Уведомления", "Фоновая проверка новых оценок") {
                                 page = SettingsPage.NOTIFICATIONS
                             }
-                            SettingsCategoryCard(Icons.Rounded.Brush, "Внешний вид", "Тёмная тема, AMOLED и Material You") {
+                            SettingsCategoryCard(Icons.Rounded.Brush, "Внешний вид", "Тёмная тема, AMOLED и размер предметов") {
                                 page = SettingsPage.APPEARANCE
                             }
                             SettingsCategoryCard(Icons.Rounded.Info, "О приложении", "Авторы и ссылки на GitHub") {
@@ -225,38 +265,10 @@ fun SettingsOverlay(
                                     }
                                 }
                             }
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            ) {
-                                var keyDraft by remember(settings.aiApiKey) { mutableStateOf(settings.aiApiKey) }
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("ИИ для фото-расписания", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = "Бесплатный ключ Gemini (AIza...), OpenRouter (sk-or-...) или Groq (gsk_...) для автоматического чтения фото таблиц расписания",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    OutlinedTextField(
-                                        value = keyDraft,
-                                        onValueChange = {
-                                            keyDraft = it
-                                            viewModel.updateSettings { s -> s.copy(aiApiKey = it.trim()) }
-                                        },
-                                        singleLine = true,
-                                        label = { Text("API-ключ") },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    OutlinedButton(onClick = {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/apikey".toUri()))
-                                        }
-                                    }) {
-                                        Text("Получить бесплатный ключ Google AI Studio", fontSize = 12.sp)
-                                    }
-                                }
-                            }
+                        }
+
+                        SettingsPage.AI -> {
+                            AiSettingsPageContent(uiState = uiState, viewModel = viewModel)
                         }
 
                         SettingsPage.NOTIFICATIONS -> {
@@ -327,39 +339,632 @@ fun SettingsOverlay(
                                 checked = settings.dynamicColor,
                                 onChecked = { v -> viewModel.updateSettings { it.copy(dynamicColor = v) } },
                             )
+
+                            // Subject cards & text size with live preview
+                            val clampedScale = settings.subjectCardScale.coerceIn(0.75f, 1.20f)
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             ) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text("Размер карточек предметов", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            text = "${(settings.subjectCardScale * 100).toInt()}%",
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Palette.AccentBlueSoft,
-                                        )
+                                        Column {
+                                            Text("Размер текста и предметов", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = "Масштаб карточек и оценок во вкладке «Оценки»",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Surface(shape = RoundedCornerShape(9.dp), color = Palette.AccentBlue.copy(alpha = 0.18f)) {
+                                            Text(
+                                                text = "${(clampedScale * 100).toInt()}%",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Palette.AccentBlueSoft,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                            )
+                                        }
                                     }
+
+                                    // Live preview card
+                                    Surface(
+                                        shape = RoundedCornerShape((18f * clampedScale).coerceIn(13f, 20f).dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding((12f * clampedScale).dp),
+                                            verticalArrangement = Arrangement.spacedBy((10f * clampedScale).dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = "Информатика",
+                                                    fontSize = (16f * clampedScale).sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                                    ) {
+                                                        Text(
+                                                            text = "4.75",
+                                                            fontSize = (13f * clampedScale).sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = (8f * clampedScale).dp, vertical = (4f * clampedScale).dp),
+                                                        )
+                                                    }
+                                                    Surface(
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        color = Palette.MarkFive.copy(alpha = 0.18f),
+                                                    ) {
+                                                        Text(
+                                                            text = "≈ 5",
+                                                            fontSize = (13f * clampedScale).sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Palette.MarkFive,
+                                                            modifier = Modifier.padding(horizontal = (8f * clampedScale).dp, vertical = (4f * clampedScale).dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy((6f * clampedScale).dp)) {
+                                                MarkTile("5", 2, size = (42f * clampedScale).dp)
+                                                MarkTile("4", 1, size = (42f * clampedScale).dp)
+                                                MarkTile("5", 1, size = (42f * clampedScale).dp)
+                                                MarkTile("5", 1, size = (42f * clampedScale).dp)
+                                            }
+                                        }
+                                    }
+
                                     Slider(
-                                        value = settings.subjectCardScale.coerceIn(0.75f, 1.20f),
+                                        value = clampedScale,
                                         onValueChange = { v ->
                                             val snapped = (v * 20).toInt() / 20f
                                             viewModel.updateSettings { it.copy(subjectCardScale = snapped) }
                                         },
                                         valueRange = 0.75f..1.20f,
                                     )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        listOf(
+                                            0.80f to "Компакт",
+                                            0.90f to "Меньше",
+                                            1.00f to "Обычный",
+                                            1.15f to "Крупный",
+                                        ).forEach { (preset, lbl) ->
+                                            val active = kotlin.math.abs(clampedScale - preset) < 0.03f
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (active) Palette.AccentBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { viewModel.updateSettings { it.copy(subjectCardScale = preset) } },
+                                            ) {
+                                                Text(
+                                                    text = lbl,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textAlign = TextAlign.Center,
+                                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(vertical = 7.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
 
                         SettingsPage.ABOUT -> {
                             AboutSectionContent()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiSettingsPageContent(
+    uiState: MainUiState,
+    viewModel: MainViewModel,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings = uiState.settings
+
+    var apiKey by remember(settings.aiApiKey) { mutableStateOf(settings.aiApiKey) }
+    var baseUrl by remember(settings.aiBaseUrl) { mutableStateOf(settings.aiBaseUrl) }
+    var selectedModel by remember(settings.aiModel) { mutableStateOf(settings.aiModel) }
+
+    var isLoadingModels by remember { mutableStateOf(false) }
+    var discoveryStatus by remember { mutableStateOf<String?>(null) }
+    var discoveryError by remember { mutableStateOf<String?>(null) }
+    var discoveredModels by remember { mutableStateOf<List<AiModelInfo>>(emptyList()) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var visionOnly by remember { mutableStateOf(true) }
+    var freeOnly by remember { mutableStateOf(false) }
+
+    val testResults = remember { mutableStateMapOf<String, AiModelTestResult>() }
+    val testingModels = remember { mutableStateMapOf<String, Boolean>() }
+
+    val endpoint = remember(apiKey, baseUrl) {
+        PhotoScheduleParser.resolveEndpoint(apiKey, baseUrl)
+    }
+    val effectiveModel = selectedModel.trim().ifBlank { endpoint.defaultModel }
+
+    fun persist(k: String = apiKey, u: String = baseUrl, m: String = selectedModel) {
+        viewModel.updateSettings {
+            it.copy(aiApiKey = k.trim(), aiBaseUrl = u.trim(), aiModel = m.trim())
+        }
+    }
+
+    fun runFetchModels() {
+        persist()
+        scope.launch {
+            isLoadingModels = true
+            discoveryError = null
+            discoveryStatus = null
+            PhotoScheduleParser.fetchAvailableModels(apiKey, baseUrl)
+                .onSuccess { res ->
+                    discoveredModels = res.models
+                    val visCount = res.models.count { it.supportsVision }
+                    discoveryStatus = "${res.endpoint.providerName}: найдено ${res.models.size} моделей ($visCount с фото) • ${res.latencyMs} мс"
+                    // Auto-pick best vision model if user hasn't picked one yet or current isn't in list
+                    if (selectedModel.isBlank() || res.models.none { it.id == selectedModel }) {
+                        val best = res.models.firstOrNull { it.supportsVision && it.isFree }
+                            ?: res.models.firstOrNull { it.supportsVision }
+                            ?: res.models.firstOrNull()
+                        if (best != null) {
+                            selectedModel = best.id
+                            persist(m = best.id)
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    discoveryError = err.localizedMessage ?: "Не удалось получить список моделей"
+                }
+            isLoadingModels = false
+        }
+    }
+
+    fun runTestModel(modelId: String) {
+        persist()
+        scope.launch {
+            testingModels[modelId] = true
+            val res = PhotoScheduleParser.testModel(apiKey, baseUrl, modelId)
+            testResults[modelId] = res
+            testingModels.remove(modelId)
+        }
+    }
+
+    // Auto-detected provider summary card
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, Palette.AccentBlue.copy(alpha = 0.35f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.AutoAwesome, null, tint = Palette.AccentBlueSoft, modifier = Modifier.size(18.dp))
+                    Text("Определён: ${endpoint.providerName}", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+                Surface(shape = RoundedCornerShape(8.dp), color = Palette.AccentBlue.copy(alpha = 0.16f)) {
+                    Text(
+                        text = if (endpoint.isGeminiNative) "Gemini API" else "OpenAI API",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Palette.AccentBlueSoft,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Text(
+                text = "Адрес: ${endpoint.baseUrl}",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Активная модель: $effectiveModel",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    // Credentials & Endpoint Card
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Подключение к ИИ", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = {
+                    apiKey = it
+                    persist(k = it)
+                },
+                singleLine = true,
+                label = { Text("API-токен / ключ") },
+                placeholder = { Text("sk-or-..., AIza..., gsk_..., sk-...") },
+                trailingIcon = {
+                    if (apiKey.isNotEmpty()) {
+                        IconButton(onClick = {
+                            apiKey = ""
+                            persist(k = "")
+                        }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Очистить", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = {
+                    baseUrl = it
+                    persist(u = it)
+                },
+                singleLine = true,
+                label = { Text("Ссылка на API (пусто = авто)") },
+                placeholder = { Text("https://openrouter.ai/api/v1 или свой прокси") },
+                trailingIcon = {
+                    if (baseUrl.isNotEmpty()) {
+                        IconButton(onClick = {
+                            baseUrl = ""
+                            persist(u = "")
+                        }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Очистить", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // Quick URL presets
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "Авто" to "",
+                    "OpenRouter" to "https://openrouter.ai/api/v1",
+                    "Gemini" to "https://generativelanguage.googleapis.com/v1beta",
+                    "Groq" to "https://api.groq.com/openai/v1",
+                    "ProxyAPI" to "https://api.proxyapi.ru/openai/v1",
+                ).forEach { (lbl, presetUrl) ->
+                    val active = baseUrl.trim().equals(presetUrl, ignoreCase = true)
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (active) Palette.AccentBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable {
+                                baseUrl = presetUrl
+                                persist(u = presetUrl)
+                            },
+                    ) {
+                        Text(
+                            text = lbl,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = selectedModel,
+                onValueChange = {
+                    selectedModel = it
+                    persist(m = it)
+                },
+                singleLine = true,
+                label = { Text("Модель (пусто = ${endpoint.defaultModel})") },
+                placeholder = { Text(endpoint.defaultModel) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // Action Buttons: Fetch Models + Test Selected Model
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { runFetchModels() },
+                    enabled = !isLoadingModels && (apiKey.isNotBlank() || baseUrl.isNotBlank()),
+                    shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.AccentBlue),
+                    modifier = Modifier.weight(1.15f),
+                ) {
+                    if (isLoadingModels) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Icon(Icons.Rounded.CloudDownload, null, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isLoadingModels) "Ищем..." else "Загрузить модели", fontSize = 12.sp, maxLines = 1)
+                }
+
+                val isTestingCurrent = testingModels[effectiveModel] == true
+                OutlinedButton(
+                    onClick = { runTestModel(effectiveModel) },
+                    enabled = !isTestingCurrent && (apiKey.isNotBlank() || baseUrl.isNotBlank()),
+                    shape = RoundedCornerShape(13.dp),
+                    modifier = Modifier.weight(0.95f),
+                ) {
+                    if (isTestingCurrent) {
+                        CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isTestingCurrent) "Тест..." else "Проверить", fontSize = 12.sp, maxLines = 1)
+                }
+            }
+
+            // Active model test result banner
+            testResults[effectiveModel]?.let { tr ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (tr.ok) Palette.MarkFive.copy(alpha = 0.14f) else Palette.MarkTwo.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (tr.ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (tr.ok) Palette.MarkFive else Palette.MarkTwo,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "${tr.modelId}: ${tr.message}",
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = if (tr.ok) Palette.MarkFive else Palette.MarkTwo,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+
+            if (!discoveryStatus.isNullOrBlank()) {
+                Text(discoveryStatus!!, fontSize = 12.sp, color = Palette.MarkFive, fontWeight = FontWeight.Medium)
+            }
+            if (!discoveryError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Palette.MarkTwo.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = discoveryError!!,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = Palette.MarkTwo,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+
+            // Helper links to get free keys
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "https://openrouter.ai/keys".toUri())) }
+                    },
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Ключ OpenRouter", fontSize = 11.sp, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/apikey".toUri())) }
+                    },
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Ключ Gemini", fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+
+    // Discovered Models Selector
+    AnimatedVisibility(visible = discoveredModels.isNotEmpty()) {
+        val filtered = remember(discoveredModels, searchQuery, visionOnly, freeOnly) {
+            val q = searchQuery.trim().lowercase()
+            discoveredModels.filter { m ->
+                (!visionOnly || m.supportsVision) &&
+                    (!freeOnly || m.isFree) &&
+                    (q.isBlank() || m.id.lowercase().contains(q) || m.displayName.lowercase().contains(q))
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "ДОСТУПНЫЕ МОДЕЛИ (${filtered.size} из ${discoveredModels.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(18.dp)) },
+                    placeholder = { Text("Поиск (gemini, gpt-4o, qwen, llama...)", fontSize = 13.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = visionOnly,
+                        onClick = { visionOnly = !visionOnly },
+                        label = { Text("Только с фото", fontSize = 12.sp) },
+                    )
+                    FilterChip(
+                        selected = freeOnly,
+                        onClick = { freeOnly = !freeOnly },
+                        label = { Text("Бесплатные", fontSize = 12.sp) },
+                    )
+                }
+
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = "По фильтру моделей не найдено — попробуй отключить «Только с фото» или очистить поиск.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        filtered.take(40).forEach { m ->
+                            val isSelected = effectiveModel == m.id
+                            val tr = testResults[m.id]
+                            val isTesting = testingModels[m.id] == true
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) Palette.AccentBlue.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = if (isSelected) BorderStroke(1.3.dp, Palette.AccentBlue) else null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        selectedModel = m.id
+                                        persist(m = m.id)
+                                    },
+                            ) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = m.id,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (m.displayName != m.id) {
+                                                Text(
+                                                    text = m.displayName,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            if (m.supportsVision) {
+                                                Surface(shape = RoundedCornerShape(6.dp), color = Palette.MarkFive.copy(alpha = 0.18f)) {
+                                                    Text(
+                                                        text = "Фото",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Palette.MarkFive,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                            if (m.isFree) {
+                                                Surface(shape = RoundedCornerShape(6.dp), color = Palette.AccentBlue.copy(alpha = 0.18f)) {
+                                                    Text(
+                                                        text = "Free",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Palette.AccentBlueSoft,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable(enabled = !isTesting) { runTestModel(m.id) },
+                                            ) {
+                                                if (isTesting) {
+                                                    Box(Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                                                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp)
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        text = "Тест",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (tr != null) {
+                                        Text(
+                                            text = if (tr.ok) "✓ ${tr.message}" else "✕ ${tr.message}",
+                                            fontSize = 11.sp,
+                                            color = if (tr.ok) Palette.MarkFive else Palette.MarkTwo,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (filtered.size > 40) {
+                            Text(
+                                text = "Показаны первые 40 из ${filtered.size} — уточни поиск сверху",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
@@ -562,9 +1167,15 @@ private fun SettingsCategoryCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, null, modifier = Modifier.padding(end = 14.dp).size(24.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                Text(
+                    text = subtitle,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

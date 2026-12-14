@@ -47,21 +47,21 @@ fun MarkTile(
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(13.dp))
+            .clip(RoundedCornerShape((size.value * 0.29f).coerceIn(8f, 15f).dp))
             .background(color.copy(alpha = 0.16f))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = value,
-            fontSize = if (size >= 44.dp) 18.sp else 15.sp,
+            fontSize = (size.value * 0.40f).coerceIn(12f, 22f).sp,
             fontWeight = FontWeight.Bold,
             color = color,
         )
         if (weight > 1) {
             Text(
                 text = weight.toString(),
-                fontSize = 10.sp,
+                fontSize = (size.value * 0.23f).coerceIn(8f, 12f).sp,
                 fontWeight = FontWeight.Bold,
                 color = color.copy(alpha = 0.9f),
                 modifier = Modifier

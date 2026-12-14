@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
@@ -47,7 +46,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -150,7 +148,6 @@ fun MarksScreen(
                 subjectRanks = subjectRanks.mapValues { it.value.rank.rankPlace }.filterValues { it > 0 },
                 threshold = threshold,
                 cardScale = uiState.settings.subjectCardScale,
-                onScaleChange = { s -> viewModel.updateSettings { it.copy(subjectCardScale = s) } },
                 onMarkClick = { s, g -> selectedMarkSheet = s to g },
                 onCalcClick = { target -> calcSheetTarget = target },
                 onRankClick = { id, name -> rankSheetTarget = id to name },
@@ -162,6 +159,7 @@ fun MarksScreen(
             else -> QuarterCalculatorTab(
                 subjects = subjects,
                 threshold = threshold,
+                cardScale = uiState.settings.subjectCardScale,
                 onThresholdChange = { t -> viewModel.updateSettings { it.copy(roundingThreshold = t) } },
                 onOpenSubjectCalc = { target -> calcSheetTarget = target },
             )
@@ -264,14 +262,12 @@ private fun MarksBySubjectTab(
     subjectRanks: Map<Long, Int>,
     threshold: Float,
     cardScale: Float,
-    onScaleChange: (Float) -> Unit,
     onMarkClick: (String, GradeItem) -> Unit,
     onCalcClick: (CalcTarget) -> Unit,
     onRankClick: (Long, String) -> Unit,
 ) {
     val periods = remember(subjects) { extractOrderedPeriods(subjects) }
     var selectedIdx by remember(periods) { mutableIntStateOf(currentPeriodIndex(subjects, periods)) }
-    var showSizeControls by remember { mutableStateOf(false) }
     val showFinals = selectedIdx == periods.size
 
     val clampedScale = cardScale.coerceIn(0.75f, 1.20f)
@@ -314,78 +310,6 @@ private fun MarksBySubjectTab(
                     label = { Text("Итоговые", fontSize = 13.sp) },
                     shape = RoundedCornerShape(12.dp),
                 )
-            }
-            if (!showFinals) {
-                item(key = "size_toggle") {
-                    FilterChip(
-                        selected = showSizeControls,
-                        onClick = { showSizeControls = !showSizeControls },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.FormatSize, contentDescription = "Размер", modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text("${(clampedScale * 100).toInt()}%", fontSize = 12.sp) },
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(visible = showSizeControls && !showFinals) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Размер предметов и оценок", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${(clampedScale * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Palette.AccentBlueSoft)
-                    }
-                    Slider(
-                        value = clampedScale,
-                        onValueChange = { onScaleChange((it * 20).toInt() / 20f) },
-                        valueRange = 0.75f..1.20f,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(
-                            0.80f to "Компакт",
-                            0.90f to "Меньше",
-                            1.00f to "Обычный",
-                            1.15f to "Крупный",
-                        ).forEach { (preset, lbl) ->
-                            val active = kotlin.math.abs(clampedScale - preset) < 0.03f
-                            Surface(
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (active) Palette.AccentBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .clickable { onScaleChange(preset) },
-                            ) {
-                                Text(
-                                    text = lbl,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = TextAlign.Center,
-                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
 
@@ -735,9 +659,11 @@ private fun MarksByDateTab(
 private fun QuarterCalculatorTab(
     subjects: List<SubjectMarks>,
     threshold: Float,
+    cardScale: Float,
     onThresholdChange: (Float) -> Unit,
     onOpenSubjectCalc: (CalcTarget) -> Unit,
 ) {
+    val clampedScale = cardScale.coerceIn(0.75f, 1.20f)
     val periods = remember(subjects) { extractOrderedPeriods(subjects) }
     var selectedPeriodIdx by remember(periods) { mutableIntStateOf(currentPeriodIndex(subjects, periods)) }
     var selectedWeight by remember { mutableIntStateOf(1) }
@@ -928,71 +854,71 @@ private fun QuarterCalculatorTab(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding((14f * clampedScale).dp),
+                        verticalArrangement = Arrangement.spacedBy((12f * clampedScale).dp),
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = subj.subjectName,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (extraCount > 0) {
-                                Text(
-                                    text = "+$extraCount добавлено • сбросить",
-                                    fontSize = 12.sp,
-                                    color = Palette.AccentBlueSoft,
-                                    modifier = Modifier
-                                        .padding(top = 2.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { addedMap.remove(subj.subjectId) },
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            if (avg > 0.0) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = subj.subjectName,
+                                    fontSize = (16f * clampedScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (extraCount > 0) {
                                     Text(
-                                        text = GradeCalculator.formatAverage(avg),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        text = "+$extraCount добавлено • сбросить",
+                                        fontSize = 12.sp,
+                                        color = Palette.AccentBlueSoft,
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { addedMap.remove(subj.subjectId) },
                                     )
                                 }
                             }
-                            if (finalLabel != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = predColor.copy(alpha = 0.18f),
-                                ) {
-                                    Text(
-                                        text = finalLabel,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = predColor,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                    )
+                            Spacer(Modifier.width(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (avg > 0.0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    ) {
+                                        Text(
+                                            text = GradeCalculator.formatAverage(avg),
+                                            fontSize = (13f * clampedScale).sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = (9f * clampedScale).dp, vertical = (5f * clampedScale).dp),
+                                        )
+                                    }
+                                }
+                                if (finalLabel != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = predColor.copy(alpha = 0.18f),
+                                    ) {
+                                        Text(
+                                            text = finalLabel,
+                                            fontSize = (13f * clampedScale).sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = predColor,
+                                            modifier = Modifier.padding(horizontal = (9f * clampedScale).dp, vertical = (5f * clampedScale).dp),
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

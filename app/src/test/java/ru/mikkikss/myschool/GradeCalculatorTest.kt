@@ -134,4 +134,25 @@ class GradeCalculatorTest {
         )
         assertEquals(42L, matched?.id)
     }
+
+    @Test
+    fun aiEndpointDetectionNormalizesProvidersAndUrls() {
+        val gem = PhotoScheduleParser.resolveEndpoint("AIzaSyDummyKey123", "")
+        assertEquals("Google Gemini", gem.providerName)
+        assertTrue(gem.isGeminiNative)
+
+        val or = PhotoScheduleParser.resolveEndpoint("sk-or-v1-abc", "")
+        assertEquals("OpenRouter", or.providerName)
+        assertFalse(or.isGeminiNative)
+        assertEquals("https://openrouter.ai/api/v1", or.baseUrl)
+
+        val custom = PhotoScheduleParser.resolveEndpoint("sk-123", "api.proxyapi.ru/openai/v1/chat/completions")
+        assertEquals("ProxyAPI", custom.providerName)
+        assertEquals("https://api.proxyapi.ru/openai/v1", custom.baseUrl)
+        assertFalse(custom.isGeminiNative)
+
+        assertTrue(PhotoScheduleParser.isLikelyVisionModel("google/gemini-2.5-flash"))
+        assertTrue(PhotoScheduleParser.isLikelyVisionModel("meta-llama/llama-4-scout-17b-16e-instruct"))
+        assertFalse(PhotoScheduleParser.isLikelyVisionModel("text-embedding-3-large"))
+    }
 }

@@ -34,7 +34,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -117,12 +117,16 @@ fun PhotoScheduleSheet(
     var isParsing by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showKeyBox by remember { mutableStateOf(false) }
-    var apiKeyInput by remember(uiState.settings.aiApiKey) { mutableStateOf(uiState.settings.aiApiKey) }
     var showPasteBox by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
     var showFullPhoto by remember { mutableStateOf(false) }
     var editingLessonIndex by remember { mutableStateOf<Int?>(null) } // -1 = new lesson
+
+    val activeAiEndpoint = remember(uiState.settings.aiApiKey, uiState.settings.aiBaseUrl) {
+        PhotoScheduleParser.resolveEndpoint(uiState.settings.aiApiKey, uiState.settings.aiBaseUrl)
+    }
+    val activeAiModel = uiState.settings.aiModel.trim().ifBlank { activeAiEndpoint.defaultModel }
+    val isAiConfigured = uiState.settings.aiApiKey.isNotBlank() || uiState.settings.aiBaseUrl.isNotBlank()
 
     val knownSubjects = remember(uiState.snapshot?.subjectMarks) {
         uiState.snapshot?.subjectMarks.orEmpty().map { it.subjectName }.distinct().sorted()
@@ -298,8 +302,9 @@ fun PhotoScheduleSheet(
                         }
                         Button(
                             onClick = {
-                                if (uiState.settings.aiApiKey.isBlank()) {
-                                    showKeyBox = true
+                                if (!isAiConfigured) {
+                                    onDismiss()
+                                    viewModel.openAiSettings()
                                 } else {
                                     runAiRecognition(pFile)
                                 }
@@ -347,62 +352,39 @@ fun PhotoScheduleSheet(
                     }
                 }
 
-                // AI key setup drawer
-                AnimatedVisibility(visible = showKeyBox) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth(),
+                // Active AI model bar with 1-tap shortcut to AI Settings
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onDismiss()
+                            viewModel.openAiSettings()
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.Key, null, tint = Palette.AccentBlueSoft, modifier = Modifier.size(16.dp))
-                                    Text("Ключ ИИ для чтения таблицы", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                                TextButton(onClick = {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/apikey".toUri()))
-                                    }
-                                }) {
-                                    Text("Получить бесплатно", fontSize = 12.sp)
-                                }
-                            }
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                text = "Поддерживается бесплатный Gemini (AIza...), OpenRouter (sk-or-...) или Groq (gsk_...). Хранится только на твоём телефоне.",
+                                text = if (isAiConfigured) "${activeAiEndpoint.providerName} • $activeAiModel" else "ИИ не настроен",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Нажми, чтобы выбрать модель, токен или ссылку",
                                 fontSize = 11.sp,
-                                lineHeight = 15.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            OutlinedTextField(
-                                value = apiKeyInput,
-                                onValueChange = { apiKeyInput = it },
-                                singleLine = true,
-                                label = { Text("API-ключ") },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        viewModel.updateSettings { it.copy(aiApiKey = apiKeyInput.trim()) }
-                                        showKeyBox = false
-                                        val pf = photoPath?.let { File(it) }?.takeIf { it.exists() }
-                                        if (pf != null && apiKeyInput.isNotBlank()) runAiRecognition(pf)
-                                    },
-                                    enabled = apiKeyInput.isNotBlank(),
-                                    shape = RoundedCornerShape(10.dp),
-                                ) {
-                                    Text("Сохранить и распознать", fontSize = 12.sp)
-                                }
-                                TextButton(onClick = { showKeyBox = false }) {
-                                    Text("Позже", fontSize = 12.sp)
-                                }
-                            }
                         }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Rounded.Settings, null, tint = Palette.AccentBlueSoft, modifier = Modifier.size(18.dp))
                     }
                 }
 
