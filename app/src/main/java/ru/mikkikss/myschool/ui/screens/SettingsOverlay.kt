@@ -45,7 +45,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -223,6 +225,38 @@ fun SettingsOverlay(
                                     }
                                 }
                             }
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            ) {
+                                var keyDraft by remember(settings.aiApiKey) { mutableStateOf(settings.aiApiKey) }
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("ИИ для фото-расписания", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "Бесплатный ключ Gemini (AIza...), OpenRouter (sk-or-...) или Groq (gsk_...) для автоматического чтения фото таблиц расписания",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    OutlinedTextField(
+                                        value = keyDraft,
+                                        onValueChange = {
+                                            keyDraft = it
+                                            viewModel.updateSettings { s -> s.copy(aiApiKey = it.trim()) }
+                                        },
+                                        singleLine = true,
+                                        label = { Text("API-ключ") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedButton(onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/apikey".toUri()))
+                                        }
+                                    }) {
+                                        Text("Получить бесплатный ключ Google AI Studio", fontSize = 12.sp)
+                                    }
+                                }
+                            }
                         }
 
                         SettingsPage.NOTIFICATIONS -> {
@@ -293,6 +327,35 @@ fun SettingsOverlay(
                                 checked = settings.dynamicColor,
                                 onChecked = { v -> viewModel.updateSettings { it.copy(dynamicColor = v) } },
                             )
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Размер карточек предметов", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = "${(settings.subjectCardScale * 100).toInt()}%",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Palette.AccentBlueSoft,
+                                        )
+                                    }
+                                    Slider(
+                                        value = settings.subjectCardScale.coerceIn(0.75f, 1.20f),
+                                        onValueChange = { v ->
+                                            val snapped = (v * 20).toInt() / 20f
+                                            viewModel.updateSettings { it.copy(subjectCardScale = snapped) }
+                                        },
+                                        valueRange = 0.75f..1.20f,
+                                    )
+                                }
+                            }
                         }
 
                         SettingsPage.ABOUT -> {

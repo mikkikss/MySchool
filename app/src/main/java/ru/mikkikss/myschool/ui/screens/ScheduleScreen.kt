@@ -1,5 +1,9 @@
 package ru.mikkikss.myschool.ui.screens
 
+import android.content.Intent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,10 +32,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Room
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,11 +59,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,23 +73,32 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import kotlinx.coroutines.launch
+import ru.mikkikss.myschool.data.CustomDaySchedule
+import ru.mikkikss.myschool.data.CustomLesson
 import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.DiaryRepository
 import ru.mikkikss.myschool.data.EventMark
 import ru.mikkikss.myschool.data.HomeworkMaterial
 import ru.mikkikss.myschool.data.LessonDetails
+import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.ScheduleEvent
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
+import ru.mikkikss.myschool.ui.components.FullScreenPhotoDialog
 import ru.mikkikss.myschool.ui.components.MarkDetailSheetContent
 import ru.mikkikss.myschool.ui.components.MarkTile
+import ru.mikkikss.myschool.ui.components.PhotoScheduleSheet
 import ru.mikkikss.myschool.ui.theme.Palette
+import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 private const val WEEK_PAGER_CENTER = 50
+private const val DAY_PAGER_CENTER = WEEK_PAGER_CENTER * 7
 private val WEEKDAY_SHORT = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,26 +110,49 @@ fun ScheduleScreen(
     val scope = rememberCoroutineScope()
     val today = remember { DateUtils.today() }
     val baseMonday = remember(today) { DateUtils.mondayOf(today) }
-    val pagerState = rememberPagerState(initialPage = WEEK_PAGER_CENTER, pageCount = { WEEK_PAGER_CENTER * 2 + 1 })
-    var selectedDayOfWeekIdx by rememberSaveable { mutableIntStateOf((today.dayOfWeek.value - 1).coerceIn(0, 6)) }
+    val initialDayPage = remember(today) { DAY_PAGER_CENTER + (today.dayOfWeek.value - 1).coerceIn(0, 6) }
+
+    val weekPagerState = rememberPagerState(initialPage = WEEK_PAGER_CENTER, pageCount = { WEEK_PAGER_CENTER * 2 + 1 })
+    val dayPagerState = rememberPagerState(initialPage = initialDayPage, pageCount = { (WEEK_PAGER_CENTER * 2 + 1) * 7 })
+
     var selectedLessonId by remember { mutableStateOf<Long?>(null) }
     var selectedMark by remember { mutableStateOf<Pair<String, EventMark>?>(null) }
+    var showPhotoSheet by remember { mutableStateOf(false) }
+    var fullScreenPhotoPath by remember { mutableStateOf<String?>(null) }
+    var preferDiaryDates by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val currentWeekMonday = remember(pagerState.currentPage, baseMonday) {
-        baseMonday.plusWeeks((pagerState.currentPage - WEEK_PAGER_CENTER).toLong())
+    val selectedDate = remember(dayPagerState.currentPage, baseMonday) {
+        baseMonday.plusDays((dayPagerState.currentPage - DAY_PAGER_CENTER).toLong())
     }
-    val selectedDate = remember(currentWeekMonday, selectedDayOfWeekIdx) {
-        currentWeekMonday.plusDays(selectedDayOfWeekIdx.toLong())
+    val currentWeekMonday = remember(selectedDate) { DateUtils.mondayOf(selectedDate) }
+    val selectedDayOfWeekIdx = remember(dayPagerState.currentPage) {
+        Math.floorMod(dayPagerState.currentPage - DAY_PAGER_CENTER, 7)
     }
 
-    LaunchedEffect(currentWeekMonday) {
+    // Sync top week strip smoothly when user swipes or jumps days
+    LaunchedEffect(dayPagerState.currentPage) {
+        val targetWeekPage = WEEK_PAGER_CENTER + Math.floorDiv(dayPagerState.currentPage - DAY_PAGER_CENTER, 7)
+        if (weekPagerState.currentPage != targetWeekPage && targetWeekPage in 0..(WEEK_PAGER_CENTER * 2)) {
+            weekPagerState.animateScrollToPage(targetWeekPage)
+        }
         viewModel.loadWeek(currentWeekMonday)
+    }
+
+    // Sync day pager when user swipes the top week strip directly
+    LaunchedEffect(weekPagerState.settledPage) {
+        val dayWeekPage = WEEK_PAGER_CENTER + Math.floorDiv(dayPagerState.currentPage - DAY_PAGER_CENTER, 7)
+        if (weekPagerState.settledPage != dayWeekPage) {
+            val targetDay = DAY_PAGER_CENTER + (weekPagerState.settledPage - WEEK_PAGER_CENTER) * 7 + selectedDayOfWeekIdx
+            if (targetDay in 0 until dayPagerState.pageCount) {
+                dayPagerState.animateScrollToPage(targetDay)
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Horizontal Week Calendar Pager
         HorizontalPager(
-            state = pagerState,
+            state = weekPagerState,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
             val monday = baseMonday.plusWeeks((page - WEEK_PAGER_CENTER).toLong())
@@ -122,14 +164,24 @@ fun ScheduleScreen(
             ) {
                 for (i in 0..6) {
                     val d = monday.plusDays(i.toLong())
-                    val isSelected = page == pagerState.currentPage && i == selectedDayOfWeekIdx
+                    val dIso = DateUtils.formatIso(d)
+                    val targetDayPage = DAY_PAGER_CENTER + (page - WEEK_PAGER_CENTER) * 7 + i
+                    val isSelected = dayPagerState.currentPage == targetDayPage
                     val isSunday = d.dayOfWeek == DayOfWeek.SUNDAY
+                    val hasPhotoSched = uiState.customSchedules.containsKey(dIso)
+
+                    val circleBg by animateColorAsState(
+                        targetValue = if (isSelected) Palette.AccentBlue else Color.Transparent,
+                        animationSpec = tween(220),
+                        label = "day_circle",
+                    )
+
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                selectedDayOfWeekIdx = i
+                                scope.launch { dayPagerState.animateScrollToPage(targetDayPage) }
                             }
                             .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -146,7 +198,7 @@ fun ScheduleScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(if (isSelected) Palette.AccentBlue else Color.Transparent),
+                                .background(circleBg),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -161,29 +213,40 @@ fun ScheduleScreen(
                                 },
                             )
                         }
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (hasPhotoSched) Palette.MarkFive else Color.Transparent
+                                ),
+                        )
                     }
                 }
             }
         }
 
-        // Month + Today + Week Arrows Row
+        // Month + Today + Photo + Week Arrows Row
+        val selectedIso = DateUtils.formatIso(selectedDate)
+        val hasSelectedCustom = uiState.customSchedules.containsKey(selectedIso)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Text(
                         text = DateUtils.monthTitle(selectedDate),
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
                 Surface(
@@ -192,16 +255,43 @@ fun ScheduleScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            selectedDayOfWeekIdx = (today.dayOfWeek.value - 1).coerceIn(0, 6)
-                            scope.launch { pagerState.animateScrollToPage(WEEK_PAGER_CENTER) }
+                            scope.launch { dayPagerState.animateScrollToPage(initialDayPage) }
                         },
                 ) {
                     Text(
                         text = "Сегодня",
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (hasSelectedCustom) Palette.AccentBlue.copy(alpha = 0.22f)
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                    border = if (hasSelectedCustom) BorderStroke(1.dp, Palette.AccentBlue.copy(alpha = 0.5f)) else null,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showPhotoSheet = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = "Фото-расписание",
+                            tint = if (hasSelectedCustom) Palette.AccentBlueSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Фото",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasSelectedCustom) Palette.AccentBlueSoft else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
 
@@ -210,12 +300,11 @@ fun ScheduleScreen(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            if (pagerState.currentPage > 0) {
-                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
-                            }
+                            val prev = (dayPagerState.currentPage - 7).coerceAtLeast(0)
+                            scope.launch { dayPagerState.animateScrollToPage(prev) }
                         },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -226,12 +315,11 @@ fun ScheduleScreen(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            if (pagerState.currentPage < WEEK_PAGER_CENTER * 2) {
-                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                            }
+                            val next = (dayPagerState.currentPage + 7).coerceAtMost(dayPagerState.pageCount - 1)
+                            scope.launch { dayPagerState.animateScrollToPage(next) }
                         },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -241,99 +329,49 @@ fun ScheduleScreen(
             }
         }
 
-        // Day lessons list
-        val weekKey = DateUtils.formatIso(currentWeekMonday)
-        val weekEvents = uiState.weekEventsMap[weekKey]
-        val dayStr = DateUtils.formatIso(selectedDate)
-        val dayEvents = remember(weekEvents, dayStr) {
-            weekEvents.orEmpty()
-                .filter { it.startAt.startsWith(dayStr) }
-                .sortedBy { it.startAt }
-        }
+        // Smooth Horizontal Day-to-Day Swipe & Animated Pager!
+        HorizontalPager(
+            state = dayPagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { page ->
+            val pageDate = remember(page, baseMonday) {
+                baseMonday.plusDays((page - DAY_PAGER_CENTER).toLong())
+            }
+            val pageWeekMonday = remember(pageDate) { DateUtils.mondayOf(pageDate) }
+            val pageWeekKey = remember(pageWeekMonday) { DateUtils.formatIso(pageWeekMonday) }
+            val pageDateIso = remember(pageDate) { DateUtils.formatIso(pageDate) }
 
-        when {
-            weekEvents == null -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+            LaunchedEffect(pageWeekKey) {
+                viewModel.loadWeek(pageWeekMonday)
             }
-            dayEvents.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "Уроков нет",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${DateUtils.humanDay(selectedDate)} • ${DateUtils.weekday(selectedDate)}",
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    dayEvents.forEachIndexed { idx, event ->
-                        item(key = "${event.id}_$idx") {
-                            LessonCard(
-                                event = event,
-                                lessonNumber = if (uiState.settings.showLessonNumbers && event.isLesson) idx + 1 else null,
-                                onOpenLesson = { if (event.isLesson) selectedLessonId = event.id },
-                                onOpenMark = { m -> selectedMark = (event.subjectName ?: event.title ?: "") to m },
-                            )
-                        }
 
-                        if (uiState.settings.showBreaks && idx < dayEvents.lastIndex) {
-                            val next = dayEvents[idx + 1]
-                            val endDt = DateUtils.parseDateTime(event.finishAt)
-                            val nextStartDt = DateUtils.parseDateTime(next.startAt)
-                            if (endDt != null && nextStartDt != null) {
-                                val mins = ChronoUnit.MINUTES.between(endDt, nextStartDt).toInt()
-                                if (mins in 1..60) {
-                                    item(key = "break_${event.id}_$idx") {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    Icons.AutoMirrored.Rounded.DirectionsRun,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    text = "перемена $mins мин",
-                                                    fontSize = 13.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            Text(
-                                                text = "${DateUtils.timeFromIso(event.finishAt)}–${DateUtils.timeFromIso(next.startAt)}",
-                                                fontSize = 13.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item { Spacer(Modifier.height(10.dp)) }
-                }
+            val weekEvents = uiState.weekEventsMap[pageWeekKey]
+            val dayEvents = remember(weekEvents, pageDateIso) {
+                weekEvents.orEmpty()
+                    .filter { it.startAt.startsWith(pageDateIso) }
+                    .sortedBy { it.startAt }
             }
+            val customSchedule = uiState.customSchedules[pageDateIso]
+            val showCustom = customSchedule != null && pageDateIso !in preferDiaryDates
+
+            DaySchedulePage(
+                date = pageDate,
+                isToday = pageDate == today,
+                weekEventsLoaded = weekEvents != null,
+                dayEvents = dayEvents,
+                customSchedule = customSchedule,
+                showCustom = showCustom,
+                showLessonNumbers = uiState.settings.showLessonNumbers,
+                showBreaks = uiState.settings.showBreaks,
+                onToggleMode = { wantCustom ->
+                    preferDiaryDates = if (wantCustom) preferDiaryDates - pageDateIso else preferDiaryDates + pageDateIso
+                },
+                onOpenPhotoFullscreen = { path -> fullScreenPhotoPath = path },
+                onOpenPhotoEditor = { showPhotoSheet = true },
+                onOpenLesson = { id -> selectedLessonId = id },
+                onOpenMark = { subj, m -> selectedMark = subj to m },
+            )
         }
     }
 
@@ -371,6 +409,382 @@ fun ScheduleScreen(
             )
         }
     }
+
+    if (showPhotoSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPhotoSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            PhotoScheduleSheet(
+                initialDate = selectedDate,
+                uiState = uiState,
+                viewModel = viewModel,
+                onSaved = { savedDate ->
+                    val savedIso = DateUtils.formatIso(savedDate)
+                    preferDiaryDates = preferDiaryDates - savedIso
+                    showPhotoSheet = false
+                    val diffDays = ChronoUnit.DAYS.between(baseMonday, savedDate).toInt()
+                    val targetPage = (DAY_PAGER_CENTER + diffDays).coerceIn(0, dayPagerState.pageCount - 1)
+                    scope.launch { dayPagerState.animateScrollToPage(targetPage) }
+                },
+                onDismiss = { showPhotoSheet = false },
+            )
+        }
+    }
+
+    fullScreenPhotoPath?.let { p ->
+        FullScreenPhotoDialog(photoPath = p, onDismiss = { fullScreenPhotoPath = null })
+    }
+}
+
+@Composable
+private fun DaySchedulePage(
+    date: LocalDate,
+    isToday: Boolean,
+    weekEventsLoaded: Boolean,
+    dayEvents: List<ScheduleEvent>,
+    customSchedule: CustomDaySchedule?,
+    showCustom: Boolean,
+    showLessonNumbers: Boolean,
+    showBreaks: Boolean,
+    onToggleMode: (Boolean) -> Unit,
+    onOpenPhotoFullscreen: (String) -> Unit,
+    onOpenPhotoEditor: () -> Unit,
+    onOpenLesson: (Long) -> Unit,
+    onOpenMark: (String, EventMark) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (customSchedule != null) {
+            item(key = "custom_banner_${customSchedule.dateIso}") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, Palette.AccentBlue.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Row(Modifier.padding(3.dp)) {
+                                listOf(true to "По фото", false to "Дневник").forEach { (isPhoto, lbl) ->
+                                    val active = showCustom == isPhoto
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (active) Palette.AccentBlue else Color.Transparent)
+                                            .clickable { onToggleMode(isPhoto) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
+                                        Text(
+                                            text = lbl,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val pPath = customSchedule.photoPath
+                            if (!pPath.isNullOrBlank() && File(pPath).exists()) {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = Palette.AccentBlue.copy(alpha = 0.16f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { onOpenPhotoFullscreen(pPath) },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Image, null, tint = Palette.AccentBlueSoft, modifier = Modifier.size(15.dp))
+                                        Text("Фото", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.AccentBlueSoft)
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { onOpenPhotoEditor() },
+                            ) {
+                                Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Изменить", modifier = Modifier.size(15.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showCustom && customSchedule != null) {
+            if (customSchedule.lessons.isEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onOpenPhotoEditor() },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Фото прикреплено", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Нажми «Фото» сверху, чтобы открыть таблицу крупно, или нажми сюда, чтобы распознать ИИ / вписать уроки.",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                customSchedule.lessons.forEachIndexed { idx, lesson ->
+                    val matched = PhotoScheduleParser.matchDiaryEvent(lesson, dayEvents)
+                    item(key = "custom_${customSchedule.dateIso}_${lesson.number}_$idx") {
+                        CustomLessonCard(
+                            lesson = lesson,
+                            isToday = isToday,
+                            showLessonNumber = showLessonNumbers,
+                            matchedDiaryEvent = matched,
+                            onOpenLesson = { if (matched != null && matched.isLesson) onOpenLesson(matched.id) },
+                            onOpenMark = { m -> onOpenMark(lesson.subject, m) },
+                        )
+                    }
+                    if (showBreaks && idx < customSchedule.lessons.lastIndex) {
+                        val next = customSchedule.lessons[idx + 1]
+                        val mins = minutesBetweenTimes(lesson.endTime, next.startTime)
+                        if (mins in 1..60) {
+                            item(key = "cbreak_${lesson.number}_$idx") {
+                                BreakRow(mins = mins, range = "${lesson.endTime}–${next.startTime}")
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            when {
+                !weekEventsLoaded -> {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 72.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+                dayEvents.isEmpty() -> {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 72.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = "Уроков нет",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${DateUtils.humanDay(date)} • ${DateUtils.weekday(date)}",
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    dayEvents.forEachIndexed { idx, event ->
+                        item(key = "${event.id}_$idx") {
+                            LessonCard(
+                                event = event,
+                                lessonNumber = if (showLessonNumbers && event.isLesson) idx + 1 else null,
+                                onOpenLesson = { if (event.isLesson) onOpenLesson(event.id) },
+                                onOpenMark = { m -> onOpenMark(event.subjectName ?: event.title ?: "", m) },
+                            )
+                        }
+                        if (showBreaks && idx < dayEvents.lastIndex) {
+                            val next = dayEvents[idx + 1]
+                            val endDt = DateUtils.parseDateTime(event.finishAt)
+                            val nextStartDt = DateUtils.parseDateTime(next.startAt)
+                            if (endDt != null && nextStartDt != null) {
+                                val mins = ChronoUnit.MINUTES.between(endDt, nextStartDt).toInt()
+                                if (mins in 1..60) {
+                                    item(key = "break_${event.id}_$idx") {
+                                        BreakRow(
+                                            mins = mins,
+                                            range = "${DateUtils.timeFromIso(event.finishAt)}–${DateUtils.timeFromIso(next.startAt)}",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(10.dp)) }
+    }
+}
+
+private fun minutesBetweenTimes(t1: String, t2: String): Int {
+    val p1 = runCatching { LocalTime.parse(t1.padStart(5, '0')) }.getOrNull() ?: return -1
+    val p2 = runCatching { LocalTime.parse(t2.padStart(5, '0')) }.getOrNull() ?: return -1
+    return ChronoUnit.MINUTES.between(p1, p2).toInt()
+}
+
+private fun isNowInRange(start: String, end: String): Boolean {
+    val s = runCatching { LocalTime.parse(start.padStart(5, '0')) }.getOrNull() ?: return false
+    val e = runCatching { LocalTime.parse(end.padStart(5, '0')) }.getOrNull() ?: return false
+    val now = LocalTime.now()
+    return !now.isBefore(s) && !now.isAfter(e)
+}
+
+@Composable
+private fun BreakRow(mins: Int, range: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.AutoMirrored.Rounded.DirectionsRun,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "перемена $mins мин",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = range,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CustomLessonCard(
+    lesson: CustomLesson,
+    isToday: Boolean,
+    showLessonNumber: Boolean,
+    matchedDiaryEvent: ScheduleEvent?,
+    onOpenLesson: () -> Unit,
+    onOpenMark: (EventMark) -> Unit,
+) {
+    val isCurrent = isToday && isNowInRange(lesson.startTime, lesson.endTime)
+    val stripeColor = if (isCurrent) Palette.AccentBlue else Palette.MarkFive.copy(alpha = 0.75f)
+    val canOpen = matchedDiaryEvent != null && matchedDiaryEvent.isLesson
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(enabled = canOpen, onClick = onOpenLesson),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 14.dp)
+                .padding(end = 16.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .width(4.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                    .background(stripeColor),
+            )
+            Spacer(Modifier.width(14.dp))
+
+            Column(Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val meta = buildList {
+                        if (showLessonNumber) add("${lesson.number} урок")
+                        if (lesson.startTime.isNotBlank() && lesson.endTime.isNotBlank()) add("${lesson.startTime} – ${lesson.endTime}")
+                        if (lesson.room.isNotBlank()) add("каб. ${lesson.room}")
+                    }.joinToString("  ")
+
+                    Text(
+                        text = meta,
+                        fontSize = 13.sp,
+                        color = if (isCurrent) Palette.AccentBlueSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    if (!matchedDiaryEvent?.marks.isNullOrEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            matchedDiaryEvent!!.marks!!.forEach { m ->
+                                MarkTile(value = m.value, weight = m.weight, size = 34.dp) { onOpenMark(m) }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = lesson.subject,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                val descs = matchedDiaryEvent?.homework?.descriptions?.filter { it.isNotBlank() }.orEmpty()
+                if (descs.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Home, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("ДЗ из дневника", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = descs.joinToString("\n"),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -383,6 +797,7 @@ private fun LessonCard(
     val now = System.currentTimeMillis()
     val isCurrent = now in DateUtils.epochMillis(event.startAt)..DateUtils.epochMillis(event.finishAt)
     val stripeColor = when {
+        event.isAbsent -> Palette.MarkTwo
         isCurrent -> Palette.AccentBlue
         event.source == "EVENTS" -> Palette.HomeworkOrange
         else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
@@ -435,8 +850,22 @@ private fun LessonCard(
                         modifier = Modifier.weight(1f),
                     )
 
-                    if (!event.marks.isNullOrEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (event.isAbsent) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Palette.MarkTwo.copy(alpha = 0.2f),
+                            ) {
+                                Text(
+                                    text = "Н",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Palette.MarkTwo,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                        if (!event.marks.isNullOrEmpty()) {
                             event.marks.forEach { m ->
                                 MarkTile(value = m.value, weight = m.weight, size = 34.dp) { onOpenMark(m) }
                             }
@@ -551,7 +980,25 @@ private fun LessonDetailSheet(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(info.subjectName, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(info.subjectName, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                if (info.isAbsent) {
+                                    Surface(shape = RoundedCornerShape(9.dp), color = Palette.MarkTwo.copy(alpha = 0.2f)) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.EventBusy, null, tint = Palette.MarkTwo, modifier = Modifier.size(14.dp))
+                                            Text("Пропуск", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.MarkTwo)
+                                        }
+                                    }
+                                }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.width(8.dp))
@@ -570,6 +1017,42 @@ private fun LessonDetailSheet(
                                     Icon(Icons.Rounded.Room, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(Modifier.width(8.dp))
                                     Text("Кабинет ${info.roomNumber}", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (info.buildingName.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.LocationCity, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(info.buildingName, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (!info.resolvedTopic.isNullOrBlank()) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Icon(Icons.Rounded.MenuBook, null, Modifier.padding(top = 2.dp).size(16.dp), tint = Palette.AccentBlueSoft)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Тема: ${info.resolvedTopic}", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                            if (!info.resolvedComment.isNullOrBlank()) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Icon(Icons.Rounded.Notes, null, Modifier.padding(top = 2.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(info.resolvedComment!!, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (!info.conferenceLink.isNullOrBlank()) {
+                                Spacer(Modifier.height(2.dp))
+                                Button(
+                                    onClick = {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, info.conferenceLink.toUri())) }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Palette.AccentBlue),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Rounded.Videocam, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Подключиться к онлайн-уроку")
                                 }
                             }
                             if (info.marks.isNotEmpty()) {

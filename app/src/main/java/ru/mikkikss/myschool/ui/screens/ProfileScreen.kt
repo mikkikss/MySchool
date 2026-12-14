@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FamilyRestroom
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
@@ -70,7 +71,7 @@ import ru.mikkikss.myschool.ui.MainViewModel
 import ru.mikkikss.myschool.ui.components.RankingMemberRow
 import ru.mikkikss.myschool.ui.theme.Palette
 
-private enum class ProfileSheet { PERSONAL, REPRESENTATIVES, CLASS, TEACHERS, SCHOOL, SWITCH_CHILD, ABOUT }
+private enum class ProfileSheet { PERSONAL, REPRESENTATIVES, CLASS, GROUPS, TEACHERS, SCHOOL, SWITCH_CHILD, ABOUT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,8 +206,9 @@ fun ProfileScreen(
             }
         }
 
-        // Group 2: Class, Teachers & School (clearly separated!)
+        // Group 2: Class, Groups/Sections, Teachers & School (clearly separated!)
         val classCount = uiState.snapshot?.classRanking?.size?.takeIf { it > 0 }
+        val groupsCount = (child.groups.count { !it.isFake } + child.sections.count { !it.isFake }).takeIf { it > 0 }
         val teachersCount = uiState.snapshot?.schoolDetails?.teachers?.size?.takeIf { it > 0 }
         ProfileGroupCard {
             ProfileMenuRow(
@@ -216,6 +218,16 @@ fun ProfileScreen(
                 tint = Color(0xFF28B8A5),
             ) {
                 openedSheet = ProfileSheet.CLASS
+            }
+            if (groupsCount != null) {
+                ProfileMenuRow(
+                    title = "Группы и секции",
+                    badge = groupsCount.toString(),
+                    icon = Icons.Rounded.Groups,
+                    tint = Color(0xFF42C78E),
+                ) {
+                    openedSheet = ProfileSheet.GROUPS
+                }
             }
             ProfileMenuRow(
                 title = "Учителя",
@@ -250,6 +262,7 @@ fun ProfileScreen(
                 ProfileSheet.PERSONAL -> PersonalDataSheet(uiState)
                 ProfileSheet.REPRESENTATIVES -> RepresentativesSheet(uiState)
                 ProfileSheet.CLASS -> ClassSheet(uiState, viewModel)
+                ProfileSheet.GROUPS -> GroupsAndSectionsSheet(uiState)
                 ProfileSheet.TEACHERS -> TeachersSheet(uiState)
                 ProfileSheet.SCHOOL -> SchoolInfoSheet(uiState)
                 ProfileSheet.SWITCH_CHILD -> SwitchChildSheet(uiState, viewModel) { openedSheet = null }
@@ -274,6 +287,8 @@ private fun PersonalDataSheet(uiState: MainUiState) {
             InfoLine("ФИО", child.fullName)
             if (child.birthDate.isNotBlank()) InfoLine("Дата рождения", child.birthDate)
             if (child.className.isNotBlank()) InfoLine("Класс", child.className)
+            if (!child.enrollmentDate.isNullOrBlank()) InfoLine("Дата зачисления", child.enrollmentDate)
+            if (child.contractId != null && child.contractId > 0L) InfoLine("№ договора / лицевого счёта", child.contractId.toString())
             if (!child.phone.isNullOrBlank()) InfoLine("Телефон", child.phone)
             if (!child.email.isNullOrBlank()) InfoLine("Email", child.email)
             if (!child.snils.isNullOrBlank()) InfoLine("СНИЛС", child.snils)
@@ -304,6 +319,45 @@ private fun RepresentativesSheet(uiState: MainUiState) {
                     Text(rep.fullName, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     if (!rep.phone.isNullOrBlank()) InfoLine("Телефон", rep.phone)
                     if (!rep.email.isNullOrBlank()) InfoLine("Email", rep.email)
+                    if (!rep.snils.isNullOrBlank()) InfoLine("СНИЛС", rep.snils)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupsAndSectionsSheet(uiState: MainUiState) {
+    val child = uiState.activeChild ?: return
+    val groups = child.groups.filter { !it.isFake && it.name.isNotBlank() }
+    val sections = child.sections.filter { !it.isFake && it.name.isNotBlank() }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 620.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Text("Группы и секции", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+        if (sections.isNotEmpty()) {
+            item {
+                Text("КРУЖКИ И СЕКЦИИ (${sections.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(sections, key = { "sec_${it.id}_${it.name}" }) { s ->
+                InfoCard {
+                    Text(s.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (groups.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(4.dp))
+                Text("УЧЕБНЫЕ ГРУППЫ (${groups.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(groups, key = { "grp_${it.id}_${it.name}" }) { g ->
+                InfoCard {
+                    Text(g.name, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -605,10 +659,10 @@ private fun SchoolInfoSheet(uiState: MainUiState) {
             fontWeight = FontWeight.Bold,
         )
         InfoCard {
-            school?.principal?.takeIf { it.isNotBlank() }?.let { InfoLine("Директор", it) }
+            (school?.principal?.takeIf { it.isNotBlank() } ?: child?.school?.principal?.takeIf { it.isNotBlank() })?.let { InfoLine("Директор", it) }
             school?.address?.address?.takeIf { it.isNotBlank() }?.let { InfoLine("Адрес", it) }
-            school?.address?.district?.takeIf { it.isNotBlank() }?.let { InfoLine("Район", it) }
-            school?.phone?.takeIf { it.isNotBlank() }?.let { InfoLine("Телефон", it) }
+            (school?.address?.district?.takeIf { it.isNotBlank() } ?: child?.school?.county?.takeIf { it.isNotBlank() })?.let { InfoLine("Район / округ", it) }
+            (school?.phone?.takeIf { it.isNotBlank() } ?: child?.school?.phone?.takeIf { it.isNotBlank() })?.let { InfoLine("Телефон", it) }
             school?.email?.takeIf { it.isNotBlank() }?.let { InfoLine("Email", it) }
             school?.websiteLink?.takeIf { it.isNotBlank() }?.let { site ->
                 Column(

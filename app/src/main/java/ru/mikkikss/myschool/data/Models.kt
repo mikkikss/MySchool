@@ -26,17 +26,23 @@ data class AccountOwner(
 data class StudentProfile(
     @SerializedName("id") val studentId: Long = 0L,
     @SerializedName("contingent_guid") val contingentGuid: String = "",
+    @SerializedName("contract_id") val contractId: Long? = null,
     @SerializedName("first_name") val firstName: String = "",
     @SerializedName("last_name") val lastName: String = "",
     @SerializedName("middle_name") val middleName: String = "",
     @SerializedName("birth_date") val birthDate: String = "",
+    @SerializedName("enrollment_date") val enrollmentDate: String? = null,
     @SerializedName("class_name") val className: String = "",
+    @SerializedName("class_level_id") val classLevelId: Int? = null,
     @SerializedName("class_unit_id") val classUnitId: Long = 0L,
+    @SerializedName("sex") val sex: String? = null,
     @SerializedName("phone") val phone: String? = null,
     @SerializedName("email") val email: String? = null,
     @SerializedName("snils") val snils: String? = null,
     @SerializedName("school") val school: SchoolSummary? = null,
     @SerializedName("representatives") val representatives: List<Representative> = emptyList(),
+    @SerializedName("groups") val groups: List<StudyGroup> = emptyList(),
+    @SerializedName("sections") val sections: List<SchoolSection> = emptyList(),
 ) {
     val displayName: String
         get() = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Ученик" }
@@ -56,6 +62,21 @@ data class SchoolSummary(
     @SerializedName("name") val name: String = "",
     @SerializedName("short_name") val shortName: String = "",
     @SerializedName("county") val county: String? = null,
+    @SerializedName("phone") val phone: String? = null,
+    @SerializedName("principal") val principal: String? = null,
+)
+
+data class StudyGroup(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("name") val name: String = "",
+    @SerializedName("subject_id") val subjectId: Long? = null,
+    @SerializedName("is_fake") val isFake: Boolean = false,
+)
+
+data class SchoolSection(
+    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("name") val name: String = "",
+    @SerializedName("is_fake") val isFake: Boolean = false,
 )
 
 data class Representative(
@@ -64,6 +85,7 @@ data class Representative(
     @SerializedName("middle_name") val middleName: String = "",
     @SerializedName("phone") val phone: String? = null,
     @SerializedName("email") val email: String? = null,
+    @SerializedName("snils") val snils: String? = null,
 ) {
     val fullName: String
         get() = listOf(lastName, firstName, middleName).filter { it.isNotBlank() }.joinToString(" ")
@@ -88,11 +110,18 @@ data class ScheduleEvent(
     @SerializedName("is_all_day") val isAllDay: Boolean? = false,
     @SerializedName("description") val description: String? = null,
     @SerializedName("conference_link") val conferenceLink: String? = null,
+    @SerializedName("absence_reason_id") val absenceReasonId: Int? = null,
+    @SerializedName("nonattendance_reason_id") val nonattendanceReasonId: Int? = null,
+    @SerializedName("is_missed_lesson") val isMissedLesson: Boolean? = null,
+    @SerializedName("lesson_type") val lessonType: String? = null,
     @SerializedName("homework") val homework: EventHomeworkSummary? = null,
     @SerializedName("marks") val marks: List<EventMark>? = null,
 ) {
     val isLesson: Boolean
         get() = source in setOf("PLAN", "AE", "CE") || subjectId != null
+
+    val isAbsent: Boolean
+        get() = isMissedLesson == true || (absenceReasonId ?: 0) > 0 || (nonattendanceReasonId ?: 0) > 0
 }
 
 data class EventHomeworkSummary(
@@ -227,11 +256,29 @@ data class LessonDetails(
     @SerializedName("end_time") val endTime: String = "",
     @SerializedName("room_number") val roomNumber: String = "",
     @SerializedName("building_name") val buildingName: String = "",
+    @SerializedName("topic") val topic: String? = null,
+    @SerializedName("theme") val theme: String? = null,
+    @SerializedName("lesson_theme") val lessonTheme: String? = null,
+    @SerializedName("conference_link") val conferenceLink: String? = null,
+    @SerializedName("is_missed_lesson") val isMissedLesson: Boolean? = null,
+    @SerializedName("absence_reason_id") val absenceReasonId: Int? = null,
     @SerializedName("comment") val comment: Any? = null,
     @SerializedName("teacher") val teacher: TeacherInfo? = null,
     @SerializedName("marks") val marks: List<EventMark> = emptyList(),
     @SerializedName("lesson_homeworks") val lessonHomeworks: List<LessonHomeworkItem> = emptyList(),
-)
+) {
+    val resolvedTopic: String?
+        get() = listOfNotNull(topic, theme, lessonTheme).firstOrNull { it.isNotBlank() }?.trim()
+
+    val resolvedComment: String?
+        get() = when (comment) {
+            is String -> comment.trim().takeIf { it.isNotBlank() }
+            else -> null
+        }
+
+    val isAbsent: Boolean
+        get() = isMissedLesson == true || (absenceReasonId ?: 0) > 0
+}
 
 data class LessonHomeworkItem(
     @SerializedName("homework_entry_id") val homeworkEntryId: Long = 0L,
@@ -343,6 +390,62 @@ data class AvatarItem(
     @SerializedName("url") val url: String = "",
 )
 
+// --- Extended Server Data (Rank History, Notifications, Visits, Attendance, Buffet) ---
+
+data class RankHistoryPoint(
+    @SerializedName("date") val date: String = "",
+    @SerializedName("rankPlace") val rankPlace: Int = 0,
+)
+
+data class ServerNotification(
+    val id: String = "",
+    val eventType: String = "",
+    val subjectName: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val datetime: String = "",
+    val markValue: String? = null,
+    val oldMarkValue: String? = null,
+)
+
+data class SchoolVisitDay(
+    val date: String = "",
+    val inTime: String = "",
+    val outTime: String = "",
+    val duration: String = "",
+)
+
+data class AttendanceRecord(
+    val date: String = "",
+    val reason: String = "",
+    val description: String = "",
+)
+
+data class BuffetItem(
+    val name: String = "",
+    val category: String = "",
+    val price: String = "",
+    val weight: String = "",
+)
+
+// --- Custom / Photo Schedule ---
+
+data class CustomLesson(
+    val number: Int = 1,
+    val startTime: String = "",
+    val endTime: String = "",
+    val subject: String = "",
+    val room: String = "",
+)
+
+data class CustomDaySchedule(
+    val dateIso: String = "",
+    val className: String = "",
+    val photoPath: String? = null,
+    val lessons: List<CustomLesson> = emptyList(),
+    val updatedAtMs: Long = 0L,
+)
+
 // --- Offline Cache Snapshot ---
 
 data class AppSnapshot(
@@ -355,6 +458,11 @@ data class AppSnapshot(
     val homeworks: List<HomeworkItem> = emptyList(),
     val classRanking: List<RankMember> = emptyList(),
     val subjectRanking: List<SubjectRankItem> = emptyList(),
+    val rankHistory: List<RankHistoryPoint> = emptyList(),
+    val notifications: List<ServerNotification> = emptyList(),
+    val visits: List<SchoolVisitDay> = emptyList(),
+    val attendance: List<AttendanceRecord> = emptyList(),
+    val buffetMenu: List<BuffetItem> = emptyList(),
     val schoolDetails: SchoolDetails? = null,
     val classmates: List<ClassmateEntry> = emptyList(),
     val avatars: List<AvatarItem> = emptyList(),

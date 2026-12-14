@@ -24,13 +24,26 @@ object DemoData {
             className = "9А",
             classUnitId = 5001L,
             email = "demo@myschool.local",
+            enrollmentDate = "2020-09-01",
+            contractId = 47001L,
             school = SchoolSummary(
                 id = 77L,
                 name = "МБОУ «Лицей №14»",
                 shortName = "Лицей №14",
+                phone = "+7 (843) 000-14-14",
+                principal = "Морозова Елена Викторовна",
             ),
             representatives = listOf(
                 Representative("Дмитрий", "Соколов", "Андреевич", phone = "+7 (900) 000-00-01")
+            ),
+            groups = listOf(
+                StudyGroup(1L, "Английский язык 9А (1 группа)", 5L),
+                StudyGroup(2L, "Информатика 9А (1 группа)", 3L),
+                StudyGroup(3L, "Труд (технология) 9А", 6L),
+            ),
+            sections = listOf(
+                SchoolSection(10L, "Олимпиадное программирование на Python"),
+                SchoolSection(11L, "Подготовка к ОГЭ по физике"),
             ),
         )
 
@@ -262,6 +275,26 @@ object DemoData {
             )
         )
 
+        val rankHistory = listOf(
+            RankHistoryPoint(DateUtils.formatIso(today.minusDays(25)), 5),
+            RankHistoryPoint(DateUtils.formatIso(today.minusDays(20)), 4),
+            RankHistoryPoint(DateUtils.formatIso(today.minusDays(15)), 4),
+            RankHistoryPoint(DateUtils.formatIso(today.minusDays(10)), 3),
+            RankHistoryPoint(DateUtils.formatIso(today.minusDays(5)), 2),
+            RankHistoryPoint(DateUtils.formatIso(today), 2),
+        )
+
+        val notifications = listOf(
+            ServerNotification("n1", "create_mark", "Информатика", "Новая оценка • Информатика", "Поставили 5 (Практическая работа)", "${DateUtils.formatIso(today)}T10:35:00", markValue = "5"),
+            ServerNotification("n2", "update_mark", "Алгебра", "Изменена оценка • Алгебра", "Было 4 → стало 5", "${DateUtils.formatIso(today.minusDays(1))}T14:20:00", markValue = "5", oldMarkValue = "4"),
+            ServerNotification("n3", "create_homework", "Физика", "Новое ДЗ • Физика", "Колебательное движение и его характеристики", "${DateUtils.formatIso(today.minusDays(2))}T10:38:00"),
+        )
+
+        val visits = listOf(
+            SchoolVisitDay(DateUtils.formatIso(today), "07:58", "13:20", "5 ч 22 мин"),
+            SchoolVisitDay(DateUtils.formatIso(today.minusDays(1)), "08:02", "14:10", "6 ч 08 мин"),
+        )
+
         return AppSnapshot(
             regionId = region.id,
             syncedAtMs = System.currentTimeMillis(),
@@ -275,6 +308,9 @@ object DemoData {
             homeworks = homeworks,
             classRanking = ranking,
             subjectRanking = subjectRankings,
+            rankHistory = rankHistory,
+            notifications = notifications,
+            visits = visits,
             schoolDetails = schoolDetails,
         )
     }
@@ -287,6 +323,7 @@ object DemoData {
         beginTime = "09:05",
         endTime = "09:45",
         roomNumber = "204",
+        topic = "Закон сохранения механической энергии",
         teacher = TeacherInfo("Игорь", "Смирнов", "Павлович"),
         marks = listOf(EventMark(901L, "5", 2, controlFormName = "Лабораторная работа")),
         lessonHomeworks = listOf(

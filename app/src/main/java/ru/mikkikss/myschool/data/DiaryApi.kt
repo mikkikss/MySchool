@@ -1,5 +1,6 @@
 package ru.mikkikss.myschool.data
 
+import com.google.gson.JsonElement
 import okhttp3.OkHttpClient
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -37,7 +38,7 @@ interface RegionalPortalApi {
         @Query("person_ids") personId: String,
         @Query("begin_date") beginDate: String,
         @Query("end_date") endDate: String,
-        @Query("expand") expand: String = "homework,marks",
+        @Query("expand") expand: String = "homework,marks,absence_reason_id,nonattendance_reason_id",
         @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
         @Header("X-Mes-Role") role: String = "student",
         @Header("Client-Type") clientType: String = CLIENT_TYPE_MOBILE,
@@ -133,6 +134,48 @@ interface RegionalPortalApi {
         @Query("subjectId") subjectId: Long,
         @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
     ): List<RankMember>
+
+    @GET("api/ej/rating/v1/rank/rankShort")
+    suspend fun getRankHistory(
+        @Header("auth-token") token: String,
+        @Query("personId") personId: String,
+        @Query("beginDate") beginDate: String,
+        @Query("endDate") endDate: String,
+        @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
+    ): List<RankHistoryPoint>
+
+    @GET("api/family/mobile/v1/notifications/search")
+    suspend fun getNotifications(
+        @Header("auth-token") token: String,
+        @Query("student_id") studentId: Long,
+        @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
+    ): JsonElement
+
+    @GET("api/family/mobile/v1/visits")
+    suspend fun getVisits(
+        @Header("auth-token") token: String,
+        @Query("student_id") studentId: Long,
+        @Query("contract_id") contractId: Long? = null,
+        @Query("from") fromDate: String,
+        @Query("to") toDate: String,
+        @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
+    ): JsonElement
+
+    @GET("api/family/mobile/v1/attendance")
+    suspend fun getAttendance(
+        @Header("auth-token") token: String,
+        @Query("student_id") studentId: Long,
+        @Query("from") fromDate: String,
+        @Query("to") toDate: String,
+        @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
+    ): JsonElement
+
+    @GET("api/family/mobile/v1/menu/buffet")
+    suspend fun getBuffetMenu(
+        @Header("auth-token") token: String,
+        @Query("date") date: String,
+        @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
+    ): JsonElement
 
     @GET("api/family/mobile/v1/school_info")
     suspend fun getSchoolInfo(

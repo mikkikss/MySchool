@@ -3,6 +3,8 @@ package ru.mikkikss.myschool.data
 import android.util.Base64
 import android.util.Log
 import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -156,6 +158,57 @@ class DiaryRepository(
                     }.getOrDefault(emptyList())
                 }
 
+                val rankHistoryJob = async {
+                    runCatching {
+                        api.getRankHistory(
+                            token = session.token,
+                            personId = child.contingentGuid,
+                            beginDate = DateUtils.formatIso(today.minusDays(30)),
+                            endDate = todayStr,
+                        ).filter { it.rankPlace > 0 && it.date.isNotBlank() }
+                            .sortedBy { it.date }
+                    }.onFailure { Log.d(TAG, "rankHistory skipped: ${it.message}") }.getOrDefault(emptyList())
+                }
+
+                val notificationsJob = async {
+                    runCatching {
+                        parseNotifications(api.getNotifications(session.token, child.studentId))
+                    }.onFailure { Log.d(TAG, "notifications skipped: ${it.message}") }.getOrDefault(emptyList())
+                }
+
+                val visitsJob = async {
+                    runCatching {
+                        parseVisits(
+                            api.getVisits(
+                                token = session.token,
+                                studentId = child.studentId,
+                                contractId = child.contractId,
+                                fromDate = DateUtils.formatIso(today.minusDays(14)),
+                                toDate = todayStr,
+                            )
+                        )
+                    }.onFailure { Log.d(TAG, "visits skipped: ${it.message}") }.getOrDefault(emptyList())
+                }
+
+                val attendanceJob = async {
+                    runCatching {
+                        parseAttendance(
+                            api.getAttendance(
+                                token = session.token,
+                                studentId = child.studentId,
+                                fromDate = DateUtils.formatIso(today.minusDays(30)),
+                                toDate = todayStr,
+                            )
+                        )
+                    }.onFailure { Log.d(TAG, "attendance skipped: ${it.message}") }.getOrDefault(emptyList())
+                }
+
+                val buffetJob = async {
+                    runCatching {
+                        parseBuffetMenu(api.getBuffetMenu(session.token, todayStr))
+                    }.onFailure { Log.d(TAG, "buffet skipped: ${it.message}") }.getOrDefault(emptyList())
+                }
+
                 val weekEvents = eventsJob.await()
                 val classRank = classRankJob.await()
                 weekCache[DateUtils.formatIso(monday)] = weekEvents
@@ -173,6 +226,11 @@ class DiaryRepository(
                     homeworks = homeworksJob.await(),
                     classRanking = classRank,
                     subjectRanking = subjectRankJob.await(),
+                    rankHistory = rankHistoryJob.await(),
+                    notifications = notificationsJob.await(),
+                    visits = visitsJob.await(),
+                    attendance = attendanceJob.await(),
+                    buffetMenu = buffetJob.await(),
                     schoolDetails = schoolInfoJob.await(),
                     classmates = classmatesJob.await(),
                     avatars = avatarsJob.await(),
@@ -409,6 +467,180 @@ class DiaryRepository(
             return finalUrl
         }
         return null
+    }
+
+    private fun extractArray(root: JsonElement?, vararg keys: String): JsonArray? {
+        if (root == null || root.isJsonNull) return null
+        if (root.isJsonArray) return root.asJsonArray
+        if (root.isJsonObject) {
+            val obj = root.asJsonObject
+            for (k in keys) {
+                val el = obj.get(k)
+                if (el != null && el.isJsonArray) return el.asJsonArray
+            }
+            for ((_, el) in obj.entrySet()) {
+                if (el.isJsonArray) return el.asJsonArray
+            }
+        }
+        return null
+    }
+
+    private fun JsonObject.str(vararg keys: String): String {
+        for (k in keys) {
+            val el = get(k)
+            if (el != null && el.isJsonPrimitive) {
+                val v = el.asString.trim()
+                if (v.isNotBlank()) return v
+            }
+        }
+        return ""
+    }
+
+    private fun parseNotifications(root: JsonElement?): List<ServerNotification> {
+        val arr = extractArray(root, "items", "payload", "notifications", "response") ?: return emptyList()
+        return arr.mapIndexedNotNull { idx, el ->
+            if (!el.isJsonObject) return@mapIndexedNotNull null
+            val o = el.asJsonObject
+            val eventType = o.str("event_type", "type")
+            val subj = o.str("subject_name", "subject")
+            val newMark = o.str("new_mark_value", "mark_value").takeIf { it.isNotBlank() }
+            val oldMark = o.str("old_mark_value").takeIf { it.isNotBlank() }
+            val dt = o.str("datetime", "created_at", "date")
+            val hwDesc = o.str("new_hw_description", "homework_description", "description", "text", "message")
+            val lessonDate = o.str("lesson_date", "new_date_assigned_on")
+
+            val (title, subtitle) = when (eventType.lowercase()) {
+                "create_mark" -> {
+                    val t = if (subj.isNotBlank()) "Новая оценка • $subj" else "Новая оценка"
+                    val sub = buildString {
+                        if (newMark != null) append("Поставили $newMark")
+                        val form = o.str("control_form_name")
+                        if (form.isNotBlank()) append(if (isNotEmpty()) " ($form)" else form)
+                        val comment = o.str("new_mark_comment", "comment")
+                        if (comment.isNotBlank()) append(if (isNotEmpty()) " — $comment" else comment)
+                    }
+                    t to sub
+                }
+                "update_mark" -> {
+                    val t = if (subj.isNotBlank()) "Изменена оценка • $subj" else "Изменена оценка"
+                    val sub = when {
+                        oldMark != null && newMark != null -> "Было $oldMark → стало $newMark"
+                        newMark != null -> "Новое значение: $newMark"
+                        else -> hwDesc
+                    }
+                    t to sub
+                }
+                "delete_mark" -> {
+                    val t = if (subj.isNotBlank()) "Удалена оценка • $subj" else "Удалена оценка"
+                    val sub = if (oldMark != null) "Убрали оценку $oldMark" else hwDesc
+                    t to sub
+                }
+                "create_homework", "update_homework" -> {
+                    val prefix = if (eventType.lowercase() == "create_homework") "Новое ДЗ" else "Обновлено ДЗ"
+                    val t = if (subj.isNotBlank()) "$prefix • $subj" else prefix
+                    t to hwDesc.ifBlank { if (lessonDate.isNotBlank()) "На $lessonDate" else "" }
+                }
+                else -> {
+                    val t = o.str("title").ifBlank {
+                        if (subj.isNotBlank()) subj else eventType.ifBlank { "Событие" }
+                    }
+                    t to hwDesc
+                }
+            }
+            if (title.isBlank() && subtitle.isBlank()) return@mapIndexedNotNull null
+            ServerNotification(
+                id = o.str("id").ifBlank { "${dt}_${eventType}_$idx" },
+                eventType = eventType,
+                subjectName = subj,
+                title = title,
+                subtitle = subtitle,
+                datetime = dt,
+                markValue = newMark,
+                oldMarkValue = oldMark,
+            )
+        }.take(60)
+    }
+
+    private fun parseVisits(root: JsonElement?): List<SchoolVisitDay> {
+        val arr = extractArray(root, "payload", "visits", "items", "response") ?: return emptyList()
+        val out = mutableListOf<SchoolVisitDay>()
+        for (el in arr) {
+            if (!el.isJsonObject) continue
+            val dayObj = el.asJsonObject
+            val date = dayObj.str("date")
+            val nested = dayObj.get("visits")?.takeIf { it.isJsonArray }?.asJsonArray
+            if (nested != null && nested.size() > 0) {
+                for (vEl in nested) {
+                    if (!vEl.isJsonObject) continue
+                    val vo = vEl.asJsonObject
+                    val inT = vo.str("in", "in_time", "enter_time", "time_in")
+                    val outT = vo.str("out", "out_time", "exit_time", "time_out")
+                    val dur = vo.str("duration")
+                    if (inT.isNotBlank() || outT.isNotBlank()) {
+                        out += SchoolVisitDay(date = date, inTime = inT, outTime = outT, duration = dur)
+                    }
+                }
+            } else {
+                val inT = dayObj.str("in", "in_time", "enter_time")
+                val outT = dayObj.str("out", "out_time", "exit_time")
+                val dur = dayObj.str("duration")
+                if (date.isNotBlank() && (inT.isNotBlank() || outT.isNotBlank())) {
+                    out += SchoolVisitDay(date = date, inTime = inT, outTime = outT, duration = dur)
+                }
+            }
+        }
+        return out.sortedByDescending { it.date }.take(30)
+    }
+
+    private fun parseAttendance(root: JsonElement?): List<AttendanceRecord> {
+        val arr = extractArray(root, "attendance", "payload", "items", "notifications", "response") ?: return emptyList()
+        return arr.mapNotNull { el ->
+            if (!el.isJsonObject) return@mapNotNull null
+            val o = el.asJsonObject
+            val date = o.str("date", "from_date", "start_date")
+            val reason = o.str("reason", "reason_name", "status", "type")
+            val desc = o.str("description", "comment")
+            if (date.isBlank() && reason.isBlank() && desc.isBlank()) return@mapNotNull null
+            AttendanceRecord(date = date, reason = reason.ifBlank { "Отсутствие" }, description = desc)
+        }.sortedByDescending { it.date }.take(40)
+    }
+
+    private fun parseBuffetMenu(root: JsonElement?): List<BuffetItem> {
+        val arr = extractArray(root, "menu", "items", "payload", "dishes", "response") ?: return emptyList()
+        val out = mutableListOf<BuffetItem>()
+        for (el in arr) {
+            if (!el.isJsonObject) continue
+            val o = el.asJsonObject
+            val nested = o.get("items")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?: o.get("dishes")?.takeIf { it.isJsonArray }?.asJsonArray
+            val cat = o.str("title", "name", "category")
+            if (nested != null) {
+                for (sub in nested) {
+                    if (!sub.isJsonObject) continue
+                    val so = sub.asJsonObject
+                    val n = so.str("name", "title")
+                    if (n.isNotBlank()) {
+                        out += BuffetItem(
+                            name = n,
+                            category = cat,
+                            price = so.str("price", "cost"),
+                            weight = so.str("weight", "portion"),
+                        )
+                    }
+                }
+            } else {
+                val n = o.str("name", "title")
+                if (n.isNotBlank()) {
+                    out += BuffetItem(
+                        name = n,
+                        category = o.str("category", "group"),
+                        price = o.str("price", "cost"),
+                        weight = o.str("weight", "portion"),
+                    )
+                }
+            }
+        }
+        return out.take(40)
     }
 
     companion object {

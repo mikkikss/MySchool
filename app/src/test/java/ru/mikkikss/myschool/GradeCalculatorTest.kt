@@ -8,8 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.mikkikss.myschool.data.GradeCalculator
 import ru.mikkikss.myschool.data.GradeCalculator.WeightedGrade
+import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.RankMember
 import ru.mikkikss.myschool.data.Region
+import ru.mikkikss.myschool.data.ScheduleEvent
 
 class GradeCalculatorTest {
 
@@ -93,5 +95,43 @@ class GradeCalculatorTest {
         val yearOnly = Gson().fromJson("""{"personId":"p-2","rank":{"averageMarkFive":4.5,"rankPlace":2}}""", RankMember::class.java)
         assertFalse(yearOnly.rank.hasMonthly)
         assertTrue(yearOnly.rank.hasYearly)
+    }
+
+    @Test
+    fun photoScheduleTextAndAiJsonParseAccurately() {
+        val chatText = """
+            Расписание на 14.12.2026
+            0. Разговоры о важном
+            2. УК ИГ 174
+            3) Физика каб. 318
+            4. Рус.яз (326)
+            5. Физ-ра
+            6. Литер 326
+        """.trimIndent()
+        val parsed = PhotoScheduleParser.parseFromText(chatText, "2026-12-01")
+        assertEquals("2026-12-14", parsed.dateIso)
+        assertEquals(6, parsed.lessons.size)
+        assertEquals("Физика", parsed.lessons[2].subject)
+        assertEquals("318", parsed.lessons[2].room)
+        assertEquals("10:00", parsed.lessons[2].startTime)
+        assertEquals("Русский язык", parsed.lessons[3].subject)
+        assertEquals("326", parsed.lessons[3].room)
+        assertEquals("Физкультура", parsed.lessons[4].subject)
+
+        val aiJson = """
+            ```json
+            {"date":"2026-12-14","lessons":[{"number":2,"start":"09:05","end":"09:45","subject":"УК ИГ","room":"174"},{"number":3,"start":"10:00","end":"10:40","subject":"Физика","room":"318"}]}
+            ```
+        """.trimIndent()
+        val aiParsed = PhotoScheduleParser.parseAiJsonPayload(aiJson, "2026-12-01")
+        assertEquals("2026-12-14", aiParsed.dateIso)
+        assertEquals(2, aiParsed.lessons.size)
+        assertEquals("174", aiParsed.lessons[0].room)
+
+        val matched = PhotoScheduleParser.matchDiaryEvent(
+            parsed.lessons[3],
+            listOf(ScheduleEvent(id = 42L, subjectName = "Русский язык", startAt = "2026-12-14T10:55:00")),
+        )
+        assertEquals(42L, matched?.id)
     }
 }

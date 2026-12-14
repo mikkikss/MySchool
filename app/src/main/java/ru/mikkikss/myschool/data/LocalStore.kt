@@ -15,9 +15,14 @@ data class AppSettings(
     val showLessonNumbers: Boolean = true,
     val showBreaks: Boolean = true,
     val roundingThreshold: Float = 0.55f,
+    val subjectCardScale: Float = 1.0f,
     val notificationsEnabled: Boolean = true,
     val notifyIntervalMinutes: Int = 15,
     val notifyWifiOnly: Boolean = false,
+    val aiApiKey: String = "",
+    val aiBaseUrl: String = "",
+    val aiModel: String = "",
+    val useCustomScheduleByDefault: Boolean = true,
 )
 
 data class AuthSession(
@@ -34,6 +39,8 @@ class LocalStore(context: Context) {
     private val authPrefs = appContext.getSharedPreferences("myschool_auth", Context.MODE_PRIVATE)
     private val settingsPrefs = appContext.getSharedPreferences("myschool_settings", Context.MODE_PRIVATE)
     private val snapshotFile = File(appContext.filesDir, "diary_snapshot_v1.json")
+    private val customSchedulesFile = File(appContext.filesDir, "custom_schedules_v1.json")
+    val schedulePhotosDir = File(appContext.filesDir, "schedule_photos").apply { mkdirs() }
     private val gson = Gson()
 
     // --- Auth session ---
@@ -109,9 +116,14 @@ class LocalStore(context: Context) {
             showLessonNumbers = settingsPrefs.getBoolean("show_lesson_numbers", true),
             showBreaks = settingsPrefs.getBoolean("show_breaks", true),
             roundingThreshold = settingsPrefs.getFloat("rounding_threshold", 0.55f).coerceIn(0.45f, 0.75f),
+            subjectCardScale = settingsPrefs.getFloat("subject_card_scale", 1.0f).coerceIn(0.75f, 1.25f),
             notificationsEnabled = settingsPrefs.getBoolean("notify_enabled", true),
             notifyIntervalMinutes = settingsPrefs.getInt("notify_interval", 15).coerceIn(10, 120),
             notifyWifiOnly = settingsPrefs.getBoolean("notify_wifi_only", false),
+            aiApiKey = settingsPrefs.getString("ai_api_key", "") ?: "",
+            aiBaseUrl = settingsPrefs.getString("ai_base_url", "") ?: "",
+            aiModel = settingsPrefs.getString("ai_model", "") ?: "",
+            useCustomScheduleByDefault = settingsPrefs.getBoolean("use_custom_schedule_default", true),
         )
     }
 
@@ -123,10 +135,49 @@ class LocalStore(context: Context) {
             putBoolean("show_lesson_numbers", s.showLessonNumbers)
             putBoolean("show_breaks", s.showBreaks)
             putFloat("rounding_threshold", s.roundingThreshold)
+            putFloat("subject_card_scale", s.subjectCardScale)
             putBoolean("notify_enabled", s.notificationsEnabled)
             putInt("notify_interval", s.notifyIntervalMinutes)
             putBoolean("notify_wifi_only", s.notifyWifiOnly)
+            putString("ai_api_key", s.aiApiKey.trim())
+            putString("ai_base_url", s.aiBaseUrl.trim())
+            putString("ai_model", s.aiModel.trim())
+            putBoolean("use_custom_schedule_default", s.useCustomScheduleByDefault)
         }
+    }
+
+    // --- Custom / Photo Schedules ---
+
+    fun loadCustomSchedules(): Map<String, CustomDaySchedule> {
+        if (!customSchedulesFile.exists()) return emptyMap()
+        return runCatching {
+            val type = object : TypeToken<Map<String, CustomDaySchedule>>() {}.type
+            gson.fromJson<Map<String, CustomDaySchedule>>(customSchedulesFile.readText(Charsets.UTF_8), type)
+                ?: emptyMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveCustomSchedule(schedule: CustomDaySchedule): Map<String, CustomDaySchedule> {
+        val map = loadCustomSchedules().toMutableMap()
+        map[schedule.dateIso] = schedule.copy(updatedAtMs = System.currentTimeMillis())
+        runCatching {
+            val tmp = File(appContext.filesDir, "custom_schedules_v1.tmp")
+            tmp.writeText(gson.toJson(map), Charsets.UTF_8)
+            tmp.renameTo(customSchedulesFile)
+        }
+        return map
+    }
+
+    fun deleteCustomSchedule(dateIso: String): Map<String, CustomDaySchedule> {
+        val map = loadCustomSchedules().toMutableMap()
+        val removed = map.remove(dateIso)
+        removed?.photoPath?.let { path -> runCatching { File(path).delete() } }
+        runCatching {
+            val tmp = File(appContext.filesDir, "custom_schedules_v1.tmp")
+            tmp.writeText(gson.toJson(map), Charsets.UTF_8)
+            tmp.renameTo(customSchedulesFile)
+        }
+        return map
     }
 
     // --- Classmate custom names ---

@@ -1,6 +1,7 @@
 package ru.mikkikss.myschool.ui
 
 import android.app.Application
+import android.net.Uri
 import android.webkit.CookieManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,17 +14,22 @@ import ru.mikkikss.myschool.data.AppSettings
 import ru.mikkikss.myschool.data.AppSnapshot
 import ru.mikkikss.myschool.data.AuthExpiredException
 import ru.mikkikss.myschool.data.AuthSession
+import ru.mikkikss.myschool.data.CustomDaySchedule
 import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.DiaryRepository
 import ru.mikkikss.myschool.data.HomeworkItem
 import ru.mikkikss.myschool.data.LessonDetails
 import ru.mikkikss.myschool.data.LocalStore
 import ru.mikkikss.myschool.data.MarkDetails
+import ru.mikkikss.myschool.data.ParsedScheduleResult
+import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.RankMember
 import ru.mikkikss.myschool.data.Region
 import ru.mikkikss.myschool.data.ScheduleEvent
 import ru.mikkikss.myschool.data.StudentProfile
 import ru.mikkikss.myschool.notifications.MarkNotifier
+import ru.mikkikss.myschool.widget.ScheduleWidgetProvider
+import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
@@ -71,6 +77,7 @@ data class MainUiState(
     val weekEventsMap: Map<String, List<ScheduleEvent>> = emptyMap(),
     val quarterRankings: Map<String, List<RankMember>> = emptyMap(),
     val quarterRankingFailed: Set<String> = emptySet(),
+    val customSchedules: Map<String, CustomDaySchedule> = emptyMap(),
 ) {
     val activeChild: StudentProfile?
         get() {
@@ -89,6 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             session = store.getSession(),
             settings = store.loadSettings(),
             classmateNames = store.loadClassmateNames(),
+            customSchedules = store.loadCustomSchedules(),
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -150,6 +158,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } else it.quarterRankings,
                     )
                 }
+                ScheduleWidgetProvider.refreshAll(getApplication())
             }.onFailure { err ->
                 if (err is AuthExpiredException) {
                     logout("Сессия истекла — войди ещё раз")
@@ -245,9 +254,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             MainUiState(
                 settings = it.settings,
                 classmateNames = it.classmateNames,
+                customSchedules = it.customSchedules,
                 authError = errorMessage,
             )
         }
+        ScheduleWidgetProvider.refreshAll(getApplication())
     }
 
     // --- Navigation & overlays ---
@@ -383,4 +394,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun isHomeworkDone(hw: HomeworkItem): Boolean =
         _uiState.value.homeworkDoneOverrides[hw.homeworkEntryStudentId] ?: hw.isDone
+
+    // --- Custom / Photo Schedules ---
+
+    suspend fun importSchedulePhoto(uri: Uri, dateIso: String): Result<File> {
+        val dest = File(store.schedulePhotosDir, "sched_${dateIso}_${System.currentTimeMillis()}.jpg")
+        return PhotoScheduleParser.saveCompressedPhoto(getApplication(), uri, dest)
+    }
+
+    suspend fun parseSchedulePhotoWithAi(
+        photoFile: File,
+        className: String,
+        fallbackDateIso: String,
+    ): Result<ParsedScheduleResult> {
+        val s = _uiState.value.settings
+        return PhotoScheduleParser.parseFromPhotoWithAi(
+            photoFile = photoFile,
+            className = className,
+            fallbackDateIso = fallbackDateIso,
+            apiKey = s.aiApiKey,
+            customBaseUrl = s.aiBaseUrl,
+            customModel = s.aiModel,
+        )
+    }
+
+    fun saveCustomSchedule(schedule: CustomDaySchedule) {
+        val updated = store.saveCustomSchedule(schedule)
+        _uiState.update { it.copy(customSchedules = updated) }
+        ScheduleWidgetProvider.refreshAll(getApplication())
+    }
+
+    fun deleteCustomSchedule(dateIso: String) {
+        val updated = store.deleteCustomSchedule(dateIso)
+        _uiState.update { it.copy(customSchedules = updated) }
+        ScheduleWidgetProvider.refreshAll(getApplication())
+    }
 }
