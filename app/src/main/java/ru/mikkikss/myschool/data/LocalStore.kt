@@ -23,6 +23,7 @@ data class AppSettings(
     val aiBaseUrl: String = "",
     val aiModel: String = "",
     val useCustomScheduleByDefault: Boolean = true,
+    val marksDateSortByPlaced: Boolean = true,
 )
 
 data class AuthSession(
@@ -124,6 +125,7 @@ class LocalStore(context: Context) {
             aiBaseUrl = settingsPrefs.getString("ai_base_url", "") ?: "",
             aiModel = settingsPrefs.getString("ai_model", "") ?: "",
             useCustomScheduleByDefault = settingsPrefs.getBoolean("use_custom_schedule_default", true),
+            marksDateSortByPlaced = settingsPrefs.getBoolean("marks_date_sort_by_placed", true),
         )
     }
 
@@ -143,6 +145,7 @@ class LocalStore(context: Context) {
             putString("ai_base_url", s.aiBaseUrl.trim())
             putString("ai_model", s.aiModel.trim())
             putBoolean("use_custom_schedule_default", s.useCustomScheduleByDefault)
+            putBoolean("marks_date_sort_by_placed", s.marksDateSortByPlaced)
         }
     }
 

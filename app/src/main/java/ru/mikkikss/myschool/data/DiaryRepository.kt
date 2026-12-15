@@ -106,8 +106,8 @@ class DiaryRepository(
                         api.getMarksByDate(
                             token = session.token,
                             studentId = child.studentId,
-                            fromDate = DateUtils.formatIso(today.minusWeeks(4)),
-                            toDate = todayStr,
+                            fromDate = DateUtils.formatIso(today.minusWeeks(6)),
+                            toDate = DateUtils.formatIso(today.plusDays(7)),
                         ).payload
                     }.onFailure { Log.w(TAG, "marksDate failed: ${it.message}") }.getOrDefault(emptyList())
                 }

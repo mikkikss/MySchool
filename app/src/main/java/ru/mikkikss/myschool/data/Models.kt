@@ -166,9 +166,44 @@ data class DateMark(
     @SerializedName("comment") val comment: String? = null,
     @SerializedName("date") val lessonDate: String = "",
     @SerializedName("created_at") val createdAt: String? = null,
+    @SerializedName("updated_at") val updatedAt: String? = null,
     @SerializedName("is_exam") val isExam: Boolean = false,
     @SerializedName("is_point") val isPoint: Boolean = false,
-)
+) {
+    val wasUpdatedAfterCreation: Boolean
+        get() {
+            val c = DateUtils.parseDateTime(createdAt) ?: return false
+            val u = DateUtils.parseDateTime(updatedAt) ?: return false
+            return java.time.temporal.ChronoUnit.SECONDS.between(c, u) > 120L
+        }
+
+    val effectivePlacedTimestamp: String?
+        get() = when {
+            wasUpdatedAfterCreation -> updatedAt
+            !createdAt.isNullOrBlank() -> createdAt
+            !updatedAt.isNullOrBlank() -> updatedAt
+            else -> null
+        }
+
+    val placedDateIso: String
+        get() {
+            val dt = DateUtils.parseDateTime(effectivePlacedTimestamp)
+            if (dt != null) return DateUtils.formatIso(dt.toLocalDate())
+            val fromStr = effectivePlacedTimestamp?.take(10)?.takeIf { DateUtils.parseIsoDate(it) != null }
+            return fromStr ?: lessonDate.take(10)
+        }
+
+    val placedTimeText: String
+        get() = DateUtils.timeFromIso(effectivePlacedTimestamp)
+
+    val placedSortMillis: Long
+        get() {
+            val ts = DateUtils.epochMillis(effectivePlacedTimestamp)
+            if (ts > 0L) return ts
+            val d = DateUtils.parseIsoDate(lessonDate) ?: return 0L
+            return d.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+}
 
 data class SubjectMarksPayload(
     @SerializedName("payload") val payload: List<SubjectMarks> = emptyList(),

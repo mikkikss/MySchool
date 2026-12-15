@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.mikkikss.myschool.data.CustomLesson
+import ru.mikkikss.myschool.data.DateMark
 import ru.mikkikss.myschool.data.EventMark
 import ru.mikkikss.myschool.data.GradeCalculator
 import ru.mikkikss.myschool.data.GradeCalculator.WeightedGrade
@@ -296,5 +297,35 @@ class GradeCalculatorTest {
 
         val altMark = Gson().fromJson("""{"mark_id":987654,"value":"5","weight":2}""", EventMark::class.java)
         assertEquals(987654L, altMark.id)
+    }
+
+    @Test
+    fun dateMarkPlacedVsLessonDateSortingWorks() {
+        val retroactive = Gson().fromJson(
+            """{"id":1,"value":"5","subject_name":"Физика","date":"2026-12-05","created_at":"2026-12-15T18:10:00","updated_at":"2026-12-15T18:10:00"}""",
+            DateMark::class.java,
+        )
+        val regular = Gson().fromJson(
+            """{"id":2,"value":"4","subject_name":"Алгебра","date":"2026-12-15","created_at":"2026-12-15T10:30:00"}""",
+            DateMark::class.java,
+        )
+        val updatedLater = Gson().fromJson(
+            """{"id":3,"value":"5","subject_name":"Химия","date":"2026-12-10","created_at":"2026-12-10T12:00:00","updated_at":"2026-12-15T19:05:00"}""",
+            DateMark::class.java,
+        )
+
+        assertEquals("2026-12-15", retroactive.placedDateIso)
+        assertEquals("18:10", retroactive.placedTimeText)
+        assertFalse(retroactive.wasUpdatedAfterCreation)
+
+        assertTrue(updatedLater.wasUpdatedAfterCreation)
+        assertEquals("2026-12-15", updatedLater.placedDateIso)
+        assertEquals("19:05", updatedLater.placedTimeText)
+
+        val byPlaced = listOf(regular, retroactive, updatedLater).sortedByDescending { it.placedSortMillis }
+        assertEquals(listOf(3L, 1L, 2L), byPlaced.map { it.id })
+
+        val byLesson = listOf(regular, retroactive, updatedLater).sortedByDescending { it.lessonDate }
+        assertEquals(listOf(2L, 3L, 1L), byLesson.map { it.id })
     }
 }

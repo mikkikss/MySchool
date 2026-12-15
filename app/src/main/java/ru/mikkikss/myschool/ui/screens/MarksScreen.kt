@@ -45,7 +45,9 @@ import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Card
@@ -167,6 +169,10 @@ fun MarksScreen(
             )
             1 -> MarksByDateTab(
                 marks = dateMarks,
+                sortByPlaced = uiState.settings.marksDateSortByPlaced,
+                onToggleSortByPlaced = { byPlaced ->
+                    viewModel.updateSettings { it.copy(marksDateSortByPlaced = byPlaced) }
+                },
                 onMarkClick = { selectedDateMark = it },
             )
             else -> QuarterCalculatorTab(
@@ -582,85 +588,178 @@ private fun SmallGradeBadge(value: String, outlined: Boolean) {
 @Composable
 private fun MarksByDateTab(
     marks: List<DateMark>,
+    sortByPlaced: Boolean,
+    onToggleSortByPlaced: (Boolean) -> Unit,
     onMarkClick: (DateMark) -> Unit,
 ) {
-    val grouped = remember(marks) {
-        marks
-            .sortedByDescending { it.lessonDate }
-            .groupBy { it.lessonDate }
-            .entries
-            .toList()
-    }
-    if (grouped.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Оценок за последний месяц пока нет", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val grouped = remember(marks, sortByPlaced) {
+        if (sortByPlaced) {
+            marks
+                .sortedWith(
+                    compareByDescending<DateMark> { it.placedSortMillis }
+                        .thenByDescending { it.id }
+                )
+                .groupBy { it.placedDateIso }
+                .entries
+                .sortedByDescending { it.key }
+        } else {
+            marks
+                .sortedWith(
+                    compareByDescending<DateMark> { it.lessonDate.take(10) }
+                        .thenByDescending { it.placedSortMillis }
+                        .thenByDescending { it.id }
+                )
+                .groupBy { it.lessonDate.take(10) }
+                .entries
+                .sortedByDescending { it.key }
         }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        // Two-mode date filter: "По выставлению" vs "По дате урока"
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(grouped, key = { it.key }) { (dateStr, dayMarks) ->
-                val date = DateUtils.parseIsoDate(dateStr) ?: DateUtils.today()
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+            FilterChip(
+                selected = sortByPlaced,
+                onClick = { onToggleSortByPlaced(true) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text("По выставлению", fontSize = 13.sp) },
+                shape = RoundedCornerShape(12.dp),
+            )
+            FilterChip(
+                selected = !sortByPlaced,
+                onClick = { onToggleSortByPlaced(false) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.Event,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text("По дате урока", fontSize = 13.sp) },
+                shape = RoundedCornerShape(12.dp),
+            )
+        }
+
+        if (grouped.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Оценок за последнее время пока нет", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(grouped, key = { "${sortByPlaced}_${it.key}" }) { (dateStr, dayMarks) ->
+                    val date = DateUtils.parseIsoDate(dateStr) ?: DateUtils.today()
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     ) {
-                        Column {
-                            Text(
-                                text = DateUtils.humanDayUpper(date),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = DateUtils.relativeDaySubtitle(date),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                            )
-                        }
-                        dayMarks.forEach { m ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onMarkClick(m) }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                MarkTile(value = m.value, weight = m.weight, size = 44.dp)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = m.subjectName,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (m.controlFormName.isNotBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column {
+                                Text(
+                                    text = DateUtils.humanDayUpper(date),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = DateUtils.relativeDaySubtitle(date),
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                )
+                            }
+                            dayMarks.forEach { m ->
+                                val lessonIso = m.lessonDate.take(10)
+                                val placedIso = m.placedDateIso
+                                val diffDays = lessonIso.isNotBlank() && placedIso.isNotBlank() && lessonIso != placedIso
+                                val lessonShort = DateUtils.parseIsoDate(lessonIso)?.let { DateUtils.shortDay(it) }
+                                val placedShort = DateUtils.parseIsoDate(placedIso)?.let { DateUtils.shortDay(it) }
+                                val timeStr = m.placedTimeText
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onMarkClick(m) }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    MarkTile(value = m.value, weight = m.weight, size = 44.dp)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            text = m.controlFormName,
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = m.subjectName,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        if (sortByPlaced) {
+                                            val subtitleParts = buildList {
+                                                if (diffDays && lessonShort != null) add("За $lessonShort")
+                                                if (m.controlFormName.isNotBlank()) add(m.controlFormName)
+                                            }
+                                            if (subtitleParts.isNotEmpty()) {
+                                                Text(
+                                                    text = subtitleParts.joinToString(" • "),
+                                                    fontSize = 13.sp,
+                                                    color = if (diffDays) Palette.AccentBlueSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        } else {
+                                            val subtitleParts = buildList {
+                                                if (m.controlFormName.isNotBlank()) add(m.controlFormName)
+                                                if (diffDays && placedShort != null) add("выст. $placedShort")
+                                            }
+                                            if (subtitleParts.isNotEmpty()) {
+                                                Text(
+                                                    text = subtitleParts.joinToString(" • "),
+                                                    fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
                                     }
+                                    if (sortByPlaced && timeStr.isNotBlank()) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (m.wasUpdatedAfterCreation) "обн. $timeStr" else timeStr,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (m.wasUpdatedAfterCreation) Palette.AccentBlueSoft
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    )
                                 }
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                )
                             }
                         }
                     }
