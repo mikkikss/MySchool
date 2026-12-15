@@ -48,16 +48,30 @@ object DemoData {
         )
 
         val events = buildList {
-            for (dOffset in 0..4) {
+            for (dOffset in listOf(0, 1, 2, 3, 4, 7)) {
                 val d = monday.plusDays(dOffset.toLong())
                 val ds = DateUtils.formatIso(d)
                 add(
                     ScheduleEvent(
                         id = 100L + dOffset * 10 + 1,
+                        subjectId = 5L,
+                        subjectName = "Иностранный (английский) язык",
+                        startAt = "${ds}T08:00:00",
+                        finishAt = "${ds}T08:40:00",
+                        roomNumber = "327,331",
+                        source = "PLAN",
+                        homework = EventHomeworkSummary(
+                            descriptions = listOf("Повторить лексику Unit 4, упр. 3 стр. 62")
+                        ),
+                    )
+                )
+                add(
+                    ScheduleEvent(
+                        id = 100L + dOffset * 10 + 2,
                         subjectId = 1L,
                         subjectName = "Алгебра",
-                        startAt = "${ds}T08:15:00",
-                        finishAt = "${ds}T08:55:00",
+                        startAt = "${ds}T08:50:00",
+                        finishAt = "${ds}T09:30:00",
                         roomNumber = "314",
                         source = "PLAN",
                         homework = EventHomeworkSummary(
@@ -68,11 +82,11 @@ object DemoData {
                 )
                 add(
                     ScheduleEvent(
-                        id = 100L + dOffset * 10 + 2,
+                        id = 100L + dOffset * 10 + 3,
                         subjectId = 2L,
                         subjectName = "Физика",
-                        startAt = "${ds}T09:05:00",
-                        finishAt = "${ds}T09:45:00",
+                        startAt = "${ds}T09:45:00",
+                        finishAt = "${ds}T10:25:00",
                         roomNumber = "204",
                         source = "PLAN",
                         homework = EventHomeworkSummary(
@@ -83,11 +97,11 @@ object DemoData {
                 )
                 add(
                     ScheduleEvent(
-                        id = 100L + dOffset * 10 + 3,
+                        id = 100L + dOffset * 10 + 4,
                         subjectId = 3L,
                         subjectName = "Информатика",
-                        startAt = "${ds}T10:00:00",
-                        finishAt = "${ds}T10:40:00",
+                        startAt = "${ds}T10:40:00",
+                        finishAt = "${ds}T11:20:00",
                         roomNumber = "412",
                         source = "PLAN",
                         homework = EventHomeworkSummary(
@@ -98,11 +112,11 @@ object DemoData {
                 )
                 add(
                     ScheduleEvent(
-                        id = 100L + dOffset * 10 + 4,
+                        id = 100L + dOffset * 10 + 5,
                         subjectId = 4L,
                         subjectName = "Русский язык",
-                        startAt = "${ds}T10:55:00",
-                        finishAt = "${ds}T11:35:00",
+                        startAt = "${ds}T11:30:00",
+                        finishAt = "${ds}T12:10:00",
                         roomNumber = "118",
                         source = "PLAN",
                         homework = EventHomeworkSummary(
@@ -312,6 +326,33 @@ object DemoData {
             notifications = notifications,
             visits = visits,
             schoolDetails = schoolDetails,
+        )
+    }
+
+    fun demoMarkDetails(markId: Long): MarkDetails {
+        val today = DateUtils.today()
+        return MarkDetails(
+            id = markId,
+            value = if (markId % 2L == 0L) "4" else "5",
+            weight = if (markId in setOf(13L, 15L, 24L, 34L, 42L, 901L)) 2 else 1,
+            date = DateUtils.formatIso(today),
+            createdAt = "${DateUtils.formatIso(today)}T14:25:00",
+            controlFormName = "Практическая работа",
+            comment = "Отличная работа на уроке!",
+            activity = MarkActivity(
+                scheduleItemId = 101L,
+                lessonTopic = "Закон сохранения энергии и решение расчётных задач",
+            ),
+            teacher = TeacherInfo("Мария", "Кузнецова", "Олеговна"),
+            classResults = MarkClassResults(
+                totalStudents = 19,
+                marksDistributions = listOf(
+                    MarkDistributionItem(MarkDistributionValue(five = 5), numberOfStudents = 7, percentageOfStudents = 37.0),
+                    MarkDistributionItem(MarkDistributionValue(five = 4), numberOfStudents = 8, percentageOfStudents = 42.0),
+                    MarkDistributionItem(MarkDistributionValue(five = 3), numberOfStudents = 3, percentageOfStudents = 16.0),
+                    MarkDistributionItem(MarkDistributionValue(five = 2), numberOfStudents = 1, percentageOfStudents = 5.0),
+                ),
+            ),
         )
     }
 

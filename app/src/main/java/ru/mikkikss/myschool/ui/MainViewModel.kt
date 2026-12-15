@@ -339,10 +339,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return repo.loadLessonDetails(session, lessonId, studentId)
     }
 
-    suspend fun getMarkDetails(markId: Long): Result<MarkDetails> {
+    suspend fun getMarkDetails(markId: Long, forceRefresh: Boolean = false): Result<MarkDetails> {
         val session = _uiState.value.session ?: return Result.failure(Exception("Нет сессии"))
         val studentId = _uiState.value.activeChild?.studentId ?: return Result.failure(Exception("Нет профиля"))
-        return repo.loadMarkDetails(session, markId, studentId)
+        return repo.loadMarkDetails(session, markId, studentId, forceRefresh = forceRefresh)
     }
 
     suspend fun getSubjectRankingMembers(subjectId: Long): Result<List<RankMember>> {

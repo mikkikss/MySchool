@@ -28,9 +28,9 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Сейчас: Физика • 318"
+            android:text="Сейчас: Физика • 18м"
             android:textColor="#94B6FF"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -40,6 +40,7 @@
             android:layout_marginStart="8dp"
             android:ellipsize="end"
             android:maxLines="1"
+            android:maxWidth="135dp"
             android:text="Далее: Рус. яз"
             android:textColor="#7DD3C8"
             android:textSize="11sp"

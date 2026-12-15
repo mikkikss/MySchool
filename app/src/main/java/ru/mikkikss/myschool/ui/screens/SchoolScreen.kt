@@ -83,6 +83,7 @@ import ru.mikkikss.myschool.data.SubjectMarks
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
 import ru.mikkikss.myschool.ui.components.ClassRankingSheet
+import ru.mikkikss.myschool.ui.components.MarkDetailSheetContent
 import ru.mikkikss.myschool.ui.components.MarkTile
 import ru.mikkikss.myschool.ui.components.SubjectRankingSheet
 import ru.mikkikss.myschool.ui.theme.Palette
@@ -165,6 +166,7 @@ fun SchoolScreen(
     var openedClassTopMonthly by remember { mutableStateOf<Boolean?>(null) }
     var openedSubjectTop by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var openedExtraSheet by remember { mutableStateOf<SchoolExtraSheet?>(null) }
+    var openedMarkFactor by remember { mutableStateOf<DayMarkFactor?>(null) }
 
     val subjectTopRows = remember(subjectRankingRaw, subjects, subjectMonthly) {
         val rankedIds = mutableSetOf<Long>()
@@ -680,8 +682,27 @@ fun SchoolScreen(
                     history = rankHistory,
                     subjects = subjects,
                     marksByDate = snap?.marksByDate.orEmpty(),
+                    onOpenMark = { openedMarkFactor = it },
                 )
             }
+        }
+    }
+
+    openedMarkFactor?.let { mf ->
+        ModalBottomSheet(
+            onDismissRequest = { openedMarkFactor = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            MarkDetailSheetContent(
+                markId = mf.markId,
+                subjectName = mf.subjectName,
+                fallbackValue = mf.value,
+                fallbackWeight = mf.weight,
+                fallbackForm = mf.form,
+                fallbackComment = mf.comment,
+                fallbackDate = mf.dateIso,
+                viewModel = viewModel,
+            )
         }
     }
 }
@@ -820,11 +841,13 @@ private fun RankHistoryChartCard(
 }
 
 private data class DayMarkFactor(
+    val markId: Long,
     val dateIso: String,
     val subjectName: String,
     val value: String,
     val weight: Int,
     val form: String,
+    val comment: String?,
 )
 
 private data class RankJumpEvent(
@@ -840,6 +863,7 @@ private fun RankDynamicsSheet(
     history: List<RankHistoryPoint>,
     subjects: List<SubjectMarks>,
     marksByDate: List<ru.mikkikss.myschool.data.DateMark>,
+    onOpenMark: (DayMarkFactor) -> Unit,
 ) {
     // Combine all marks from both subjectMarks periods and marksByDate, deduplicated
     val allMarksByDate = remember(subjects, marksByDate) {
@@ -849,7 +873,7 @@ private fun RankDynamicsSheet(
             val d = m.lessonDate.take(10)
             val key = "${m.id}_${d}_${m.subjectName}_${m.value}"
             if (d.isNotBlank() && seen.add(key)) {
-                list += DayMarkFactor(d, m.subjectName, m.value, m.weight, m.controlFormName)
+                list += DayMarkFactor(m.id, d, m.subjectName, m.value, m.weight, m.controlFormName, m.comment)
             }
         }
         subjects.forEach { subj ->
@@ -858,7 +882,7 @@ private fun RankDynamicsSheet(
                     val d = g.date.take(10)
                     val key = "${g.id}_${d}_${subj.subjectName}_${g.value}"
                     if (d.isNotBlank() && seen.add(key)) {
-                        list += DayMarkFactor(d, subj.subjectName, g.value, g.weight, g.controlFormName)
+                        list += DayMarkFactor(g.id, d, subj.subjectName, g.value, g.weight, g.controlFormName, g.comment)
                     }
                 }
             }
@@ -1119,7 +1143,11 @@ private fun RankDynamicsSheet(
                         influencingMarks.forEach { m ->
                             val md = DateUtils.parseIsoDate(m.dateIso)?.let { DateUtils.shortDay(it) } ?: m.dateIso
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onOpenMark(m) }
+                                    .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 MarkTile(value = m.value, weight = m.weight, size = 36.dp)
@@ -1129,6 +1157,12 @@ private fun RankDynamicsSheet(
                                     val sub = listOf(md, m.form).filter { it.isNotBlank() }.joinToString(" • ")
                                     Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }

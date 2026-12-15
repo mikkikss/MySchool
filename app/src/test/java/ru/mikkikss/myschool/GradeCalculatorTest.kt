@@ -8,10 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.mikkikss.myschool.data.GradeCalculator
 import ru.mikkikss.myschool.data.GradeCalculator.WeightedGrade
+import ru.mikkikss.myschool.data.MarkDetails
 import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.RankMember
 import ru.mikkikss.myschool.data.Region
 import ru.mikkikss.myschool.data.ScheduleEvent
+import ru.mikkikss.myschool.widget.WidgetScheduleResolver
 
 class GradeCalculatorTest {
 
@@ -157,5 +159,114 @@ class GradeCalculatorTest {
         assertTrue(PhotoScheduleParser.isLikelyVisionModel("google/gemini-2.5-flash"))
         assertTrue(PhotoScheduleParser.isLikelyVisionModel("meta-llama/llama-4-scout-17b-16e-instruct"))
         assertFalse(PhotoScheduleParser.isLikelyVisionModel("text-embedding-3-large"))
+    }
+
+    @Test
+    fun markClassResultsAndActivityTopicParseAccurately() {
+        val json = """
+            {
+              "id": 2424114085,
+              "value": "5",
+              "weight": 1,
+              "control_form_name": "Домашнее задание",
+              "created_at": "2026-12-15T18:19:00",
+              "date": "2026-12-15",
+              "activity": {
+                "schedule_item_id": 449543990,
+                "lesson_topic": "Средства визуализации данных\n\n"
+              },
+              "class_results": {
+                "total_students": 15,
+                "marks_distributions": [
+                  {
+                    "percentage_of_students": 27,
+                    "number_of_students": 4,
+                    "mark_value": { "five": 4, "origin": null }
+                  },
+                  {
+                    "percentage_of_students": 73,
+                    "number_of_students": 11,
+                    "mark_value": { "five": 5, "origin": null }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = Gson().fromJson(json, MarkDetails::class.java)
+        assertEquals("Средства визуализации данных", parsed.resolvedTopic)
+        val cr = parsed.classResults!!
+        assertEquals(15, cr.resolvedTotalStudents)
+        assertEquals(2, cr.sortedDistributions.size)
+        assertEquals("5", cr.sortedDistributions[0].displayLabel)
+        assertEquals(11, cr.sortedDistributions[0].numberOfStudents)
+        assertEquals(73, cr.sortedDistributions[0].resolvedPercentage(15))
+        assertEquals("4", cr.sortedDistributions[1].displayLabel)
+        assertEquals((11 * 5.0 + 4 * 4.0) / 15.0, cr.classAverage, 0.001)
+    }
+
+    @Test
+    fun widgetSubjectFormattingFixesCasingAndLongNames() {
+        assertEquals("Английский", WidgetScheduleResolver.formatWidgetSubject("английский"))
+        assertEquals("Английский", WidgetScheduleResolver.formatWidgetSubject("Иностранный (английский) язык"))
+        assertEquals("ОБЗР", WidgetScheduleResolver.formatWidgetSubject("Основы безопасности и защиты Родины"))
+        assertEquals("Татарский", WidgetScheduleResolver.formatWidgetSubject("Государственный (татарский) язык Республики Татарстан"))
+        assertEquals("Химия", WidgetScheduleResolver.formatWidgetSubject("химия"))
+        assertEquals("Труд", WidgetScheduleResolver.formatWidgetSubject("Труд (технология)"))
+        assertEquals("ОГЭ математика", WidgetScheduleResolver.formatWidgetSubject("Пробный ОГЭ математика"))
+    }
+
+    @Test
+    fun aiParserBackfillsMergedSpansAndSplitsEmbeddedRooms() {
+        val (s1, r1) = PhotoScheduleParser.splitMergedSubjectAndRoom("Род.яз 247,248,103,315,218,биб,331", "")
+        assertEquals("Родной язык", s1)
+        assertEquals("247,248,103,315,218,биб,331", r1)
+
+        val (s2, r2) = PhotoScheduleParser.splitMergedSubjectAndRoom("Род.лит247,248,103,218,313", "")
+        assertEquals("Родная литература", s2)
+        assertEquals("247,248,103,218,313", r2)
+
+        val aiJson = """
+            {
+              "date": "2026-12-16",
+              "class_found": "9А",
+              "merged_spans": [
+                {
+                  "rows": [1, 2],
+                  "classes": "9А-9И",
+                  "covers_target": true,
+                  "subject": "Пробный ОГЭ математика 316, 318, 340, 315, 1к",
+                  "room": ""
+                },
+                {
+                  "rows": [5],
+                  "classes": "9А-9И",
+                  "covers_target": true,
+                  "subject": "Род.яз 247,248,103,315,218,биб,331",
+                  "room": ""
+                }
+              ],
+              "lessons": [
+                {"number": 1, "start": "08:00", "end": "08:40", "subject": "", "room": ""},
+                {"number": 2, "start": "08:50", "end": "09:30", "subject": "", "room": ""},
+                {"number": 3, "start": "09:45", "end": "10:25", "subject": "Рус.яз", "room": "326"},
+                {"number": 5, "start": "11:30", "end": "12:30", "subject": "", "room": ""}
+              ]
+            }
+        """.trimIndent()
+        val parsed = PhotoScheduleParser.parseAiJsonPayload(aiJson, "2026-12-15")
+        assertEquals("2026-12-16", parsed.dateIso)
+        assertEquals(4, parsed.lessons.size)
+        assertEquals(1, parsed.lessons[0].number)
+        assertEquals("08:00", parsed.lessons[0].startTime)
+        assertEquals("Пробный ОГЭ математика", parsed.lessons[0].subject)
+        assertEquals("316, 318, 340, 315, 1к", parsed.lessons[0].room)
+        assertEquals(2, parsed.lessons[1].number)
+        assertEquals("Пробный ОГЭ математика", parsed.lessons[1].subject)
+        assertEquals("Русский язык", parsed.lessons[2].subject)
+        assertEquals(5, parsed.lessons[3].number)
+        assertEquals("11:30", parsed.lessons[3].startTime)
+        assertEquals("12:30", parsed.lessons[3].endTime)
+        assertEquals("Родной язык", parsed.lessons[3].subject)
+        assertEquals("247,248,103,315,218,биб,331", parsed.lessons[3].room)
     }
 }

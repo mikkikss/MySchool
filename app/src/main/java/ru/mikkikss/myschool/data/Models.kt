@@ -210,10 +210,105 @@ data class MarkDetails(
     @SerializedName("value") val value: String = "",
     @SerializedName("weight") val weight: Int = 1,
     @SerializedName("date") val date: String = "",
+    @SerializedName("created_at") val createdAt: String? = null,
+    @SerializedName("updated_at") val updatedAt: String? = null,
     @SerializedName("comment") val comment: String? = null,
     @SerializedName("control_form_name") val controlFormName: String? = null,
     @SerializedName("topic_name") val topicName: String? = null,
+    @SerializedName("is_point") val isPoint: Boolean = false,
+    @SerializedName("is_exam") val isExam: Boolean = false,
+    @SerializedName("point_date") val pointDate: Any? = null,
+    @SerializedName("activity") val activity: MarkActivity? = null,
     @SerializedName("teacher") val teacher: TeacherInfo? = null,
+    @SerializedName("class_results") val classResults: MarkClassResults? = null,
+) {
+    val resolvedTopic: String?
+        get() = listOfNotNull(topicName, activity?.lessonTopic)
+            .map { it.replace(Regex("\\s+"), " ").trim() }
+            .firstOrNull { it.isNotBlank() }
+
+    val resolvedPointDate: String?
+        get() = (pointDate as? String)?.trim()?.takeIf { it.isNotBlank() }
+}
+
+data class MarkActivity(
+    @SerializedName("schedule_item_id") val scheduleItemId: Long? = null,
+    @SerializedName("lesson_topic") val lessonTopic: String? = null,
+)
+
+data class MarkClassResults(
+    @SerializedName("total_students") val totalStudents: Int = 0,
+    @SerializedName("marks_distributions") val marksDistributions: List<MarkDistributionItem>? = null,
+) {
+    val sortedDistributions: List<MarkDistributionItem>
+        get() = marksDistributions
+            .orEmpty()
+            .filter { it.numberOfStudents > 0 || it.percentageOfStudents > 0.0 }
+            .sortedByDescending { it.numericSortKey }
+
+    val resolvedTotalStudents: Int
+        get() = totalStudents.takeIf { it > 0 } ?: sortedDistributions.sumOf { it.numberOfStudents }
+
+    val classAverage: Double
+        get() {
+            var weightedSum = 0.0
+            var totalCount = 0
+            sortedDistributions.forEach { item ->
+                val grade = item.numericGrade
+                if (grade != null && item.numberOfStudents > 0) {
+                    weightedSum += grade * item.numberOfStudents
+                    totalCount += item.numberOfStudents
+                }
+            }
+            return if (totalCount > 0) weightedSum / totalCount else 0.0
+        }
+}
+
+data class MarkDistributionItem(
+    @SerializedName("mark_value") val markValue: MarkDistributionValue? = null,
+    @SerializedName("number_of_students") val numberOfStudents: Int = 0,
+    @SerializedName("percentage_of_students") val percentageOfStudents: Double = 0.0,
+) {
+    val numericGrade: Double?
+        get() {
+            val raw = markValue?.five
+            val fromFive = (raw as? Number)?.toDouble() ?: raw?.toString()?.replace(',', '.')?.toDoubleOrNull()
+            if (fromFive != null && fromFive > 0.0) return fromFive
+            return markValue?.origin?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0.0 }
+        }
+
+    val displayLabel: String
+        get() {
+            val g = numericGrade
+            if (g != null) {
+                val asInt = g.toInt()
+                return if (kotlin.math.abs(g - asInt) < 0.001) asInt.toString() else g.toString()
+            }
+            val orig = markValue?.origin?.toString()?.trim()
+            if (!orig.isNullOrBlank()) return orig
+            val from = markValue?.originalGradeFrom?.toString()?.trim()
+            val to = markValue?.originalGradeTo?.toString()?.trim()
+            if (!from.isNullOrBlank() && !to.isNullOrBlank()) return "$from–$to"
+            return "?"
+        }
+
+    val numericSortKey: Double
+        get() = numericGrade ?: -1.0
+
+    fun resolvedPercentage(totalStudents: Int): Int {
+        if (percentageOfStudents > 0.0) return kotlin.math.round(percentageOfStudents).toInt().coerceIn(0, 100)
+        if (totalStudents > 0 && numberOfStudents > 0) {
+            return kotlin.math.round(numberOfStudents * 100.0 / totalStudents).toInt().coerceIn(0, 100)
+        }
+        return 0
+    }
+}
+
+data class MarkDistributionValue(
+    @SerializedName("five") val five: Any? = null,
+    @SerializedName("origin") val origin: Any? = null,
+    @SerializedName("original_grade_from") val originalGradeFrom: Any? = null,
+    @SerializedName("original_grade_to") val originalGradeTo: Any? = null,
 )
 
 // --- Homeworks & Lesson Details ---

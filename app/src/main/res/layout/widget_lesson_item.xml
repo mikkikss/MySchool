@@ -6,16 +6,16 @@
     android:background="@drawable/widget_item_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingLeft="8dp"
+    android:paddingLeft="7dp"
     android:paddingTop="5dp"
-    android:paddingRight="8dp"
+    android:paddingRight="7dp"
     android:paddingBottom="5dp">
 
     <ImageView
         android:id="@+id/widget_item_bar"
         android:layout_width="3dp"
         android:layout_height="18dp"
-        android:layout_marginEnd="8dp"
+        android:layout_marginEnd="6dp"
         android:background="#4C6EF5"
         android:contentDescription="@null" />
 
@@ -23,11 +23,12 @@
         android:id="@+id/widget_item_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginEnd="8dp"
+        android:layout_marginEnd="6dp"
+        android:fontFeatureSettings="tnum"
         android:maxLines="1"
         android:text="09:05–09:45"
         android:textColor="#9AA3B8"
-        android:textSize="11sp"
+        android:textSize="10.5sp"
         android:textStyle="bold" />
 
     <TextView
@@ -39,14 +40,14 @@
         android:maxLines="1"
         android:text="Физика"
         android:textColor="#F4F6FB"
-        android:textSize="13sp"
+        android:textSize="12.5sp"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/widget_item_tag"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
+        android:layout_marginStart="5dp"
         android:background="@drawable/widget_pill_blue"
         android:maxLines="1"
         android:paddingLeft="6dp"
@@ -65,13 +66,15 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="6dp"
         android:background="@drawable/widget_room_bg"
+        android:ellipsize="end"
         android:maxLines="1"
-        android:paddingLeft="6dp"
+        android:maxWidth="76dp"
+        android:paddingLeft="5dp"
         android:paddingTop="2dp"
-        android:paddingRight="6dp"
+        android:paddingRight="5dp"
         android:paddingBottom="2dp"
         android:text="318"
         android:textColor="#D6DDF0"
-        android:textSize="11sp"
+        android:textSize="10.5sp"
         android:textStyle="bold" />
 </LinearLayout>

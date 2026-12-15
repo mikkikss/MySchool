@@ -79,6 +79,9 @@ object DateUtils {
         return dt.format(TIME_HM)
     }
 
+    fun formatShortDateTime(raw: String?): String? =
+        parseDateTime(raw)?.format(HUMAN_DATE_TIME)
+
     fun formatHomeworkTimestamp(createdAt: String?, updatedAt: String?): String? {
         val c = parseDateTime(createdAt) ?: return null
         val cStr = c.format(HUMAN_DATE_TIME)

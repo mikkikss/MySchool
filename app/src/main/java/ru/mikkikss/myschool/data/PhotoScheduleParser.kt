@@ -73,7 +73,7 @@ object PhotoScheduleParser {
     private val visionClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .build()
     }
@@ -98,20 +98,26 @@ object PhotoScheduleParser {
         "рус яз" to "Русский язык",
         "род.яз" to "Родной язык",
         "род яз" to "Родной язык",
-        "ин.яз" to "Иностранный язык",
-        "ин яз" to "Иностранный язык",
+        "род.лит" to "Родная литература",
+        "род лит" to "Родная литература",
+        "ин.яз" to "Английский язык",
+        "ин яз" to "Английский язык",
         "англ.яз" to "Английский язык",
         "англ" to "Английский язык",
         "физ-ра" to "Физкультура",
         "физра" to "Физкультура",
         "литер" to "Литература",
         "матем" to "Математика",
+        "геометр" to "Геометрия",
+        "гемотер" to "Геометрия",
         "обществ" to "Обществознание",
         "истор" to "История",
         "географ" to "География",
         "биолог" to "Биология",
         "инфор" to "Информатика",
+        "информ" to "Информатика",
         "ин./инф" to "Ин.яз / Информатика",
+        "ин/инф" to "Ин.яз / Информатика",
         "вист" to "Вероятность и статистика",
         "разговоры о важном" to "Разговоры о важном",
     )
@@ -123,7 +129,9 @@ object PhotoScheduleParser {
         for ((shortKey, full) in ABBREVIATIONS) {
             if (lower == shortKey || lower == "$shortKey.") return full
         }
-        return trimmed
+        return trimmed.replaceFirstChar { ch ->
+            if (ch.isLowerCase()) ch.titlecase(Locale("ru")) else ch.toString()
+        }
     }
 
     fun normalizeRoom(raw: String?): String {
@@ -452,28 +460,33 @@ object PhotoScheduleParser {
             val targetClass = className.trim().ifBlank { "9А" }
 
             val prompt = """
-                На фото — таблица Excel или список школьного расписания уроков. Читай ячейки МАКСИМАЛЬНО ВНИМАТЕЛЬНО, не путай соседние столбцы классов и не сдвигай строки!
+                На фото — таблица Excel или список школьного расписания уроков. Читай ячейки МАКСИМАЛЬНО ВНИМАТЕЛЬНО: не пропускай длинные объединённые полосы на всю параллель, не путай соседние столбцы и не сдвигай строки!
 
                 Пошаговый алгоритм:
-                1. Найди дату расписания (например "Расписание на 14.12.2026" -> "2026-12-14"; если даты нет, верни "$fallbackDateIso").
+                1. Найди дату расписания (например "Расписание на 16.12.2026" -> "2026-12-16"; если даты нет, верни "$fallbackDateIso").
                 2. В таблице несколько блоков по параллелям (5-6, 7-8, 9-11 классы). Найди блок и заголовок столбца ИМЕННО для класса "$targetClass" (9а = 9А, кириллица и латиница А/A, Б/B, В/V эквивалентны).
-                3. У каждого класса ровно ДВЕ подколонки: левая — предмет, правая — кабинет. НЕ заходи в соседний столбец другого класса (например, рядом с 9А идёт 9Б — не бери ничего из 9Б!).
-                4. Пройди СТРОГО ПО НОМЕРАМ СТРОК (0, 1, 2, 3, 4, 5, 6, 7...) слева из столбца "Время", сверяя номер урока слева и справа:
-                   - Если в строке для класса "$targetClass" ячейка ПУСТАЯ (белая, без текста) — ОБЯЗАТЕЛЬНО запиши её с пустым "subject": "" и НЕ сдвигай следующие уроки вверх!
-                   - Если строка объединена на несколько классов (например "РАЗГОВОРЫ О ВАЖНОМ" в строке 0) — включи её для класса "$targetClass".
+                3. КРИТИЧЕСКИ ВАЖНО — сначала найди ВСЕ ОБЪЕДИНЁННЫЕ ЯЧЕЙКИ (merged cells) в этом блоке параллели и запиши их в "merged_spans":
+                   - Часто в расписании одна широкая залитая цветом полоса (обычно голубая, серая или розовая БЕЗ вертикальных границ между классами!) объединяет сразу несколько классов (например 9А–9И, 10А–10Б, 11А–11Б, 7А–7В) и/или несколько уроков подряд по вертикали (например строки 1 и 2).
+                   - Текст такой объединённой ячейки ВЫРОВНЕН ПО ЦЕНТРУ полосы (например, текст "Род.яз 247,248,103,315,218,биб,331" или "Пробный ОГЭ математика 316, 318, 340, 315, 1к" визуально стоит под столбцом 9В, а прямо под 9А просто сплошная голубая заливка БЕЗ вертикальной разделительной линии!).
+                   - Если цветная полоса БЕЗ вертикальной границы проходит через столбец "$targetClass", она ОБЯЗАТЕЛЬНО относится к классу "$targetClass"! Укажи "covers_target": true и перечисли ВСЕ номера уроков в "rows" (например [5] для Род.яз или [1, 2] для Пробного ОГЭ на 2 урока).
+                   - В объединённых ячейках кабинеты обычно написаны сразу после названия предмета — отдели название в "subject" (например "Родной язык", "Пробный ОГЭ математика"), а кабинеты в "room" (например "247,248,103,315,218,биб,331").
+                4. Для обычных (не объединённых) строк: у каждого класса ровно ДВЕ подколонки: левая — предмет, правая — кабинет. НЕ бери обычные отдельные уроки из соседнего столбца другого класса (если между классами есть вертикальная граница — это другой класс!).
+                5. Теперь пройди СТРОГО ПО НОМЕРАМ СТРОК (0, 1, 2, 3, 4, 5, 6, 7...) слева из столбца "Время", сверяя номер урока слева и справа:
+                   - Если строка покрыта объединённой ячейкой из "merged_spans" с "covers_target": true — ОБЯЗАТЕЛЬНО вставь этот урок в КАЖДУЮ покрытую строку (например, если Пробный ОГЭ занимает строки 1 и 2, вставь его и в number=1, и в number=2 со временем каждой строки!).
+                   - Если в строке для класса "$targetClass" ячейка действительно ПУСТАЯ (белая, с обычной сеткой, без текста и не входит в объединённую полосу) — запиши её с пустым "subject": "" и НЕ сдвигай следующие уроки вверх!
                    - Остановись после последнего заполненного урока этого класса.
-                5. Расшифровка предметов:
-                   - Рус.яз -> Русский язык, Род.яз -> Родной язык, Физ-ра -> Физкультура, Литер -> Литература, Ин.яз -> Английский язык, Обществ -> Обществознание, ВиСТ -> Вероятность и статистика, Истор -> История, Географ -> География, Биолог -> Биология, Инфор -> Информатика, Матем -> Математика.
-                   - Спецкурсы и аббревиатуры вроде "УК ИГ", "УК ОШ", "УК ЗОЖ", "ОБЗР" оставляй точно как на фото.
-                6. Расшифровка кабинета (правая подколонка рядом с предметом):
+                6. Расшифровка предметов:
+                   - Рус.яз -> Русский язык, Род.яз -> Родной язык, Род.лит -> Родная литература, Физ-ра -> Физкультура, Литер -> Литература, Ин.яз -> Английский язык, Ин./Инф -> Ин.яз / Информатика, Обществ -> Обществознание, ВиСТ -> Вероятность и статистика, Истор -> История, Географ -> География, Биолог -> Биология, Инфор -> Информатика, Матем -> Математика, Геометр -> Геометрия.
+                   - Спецкурсы, экзамены и аббревиатуры ("Пробный ОГЭ математика", "Пробный ЕГЭ русский язык", "УК ИГ", "УК ОШ", "УК ЗОЖ", "ОБЗР") оставляй точно как на фото.
+                7. Расшифровка кабинета:
                    - Буква "С" (русская С или латинская C) = "Спортзал"!
-                   - "биб" = "Библиотека".
+                   - "биб" (как единственный кабинет) = "Библиотека".
                    - "X" / "Х" / "-" / пусто = "" (пустая строка).
-                   - Числа (например "174", "318", "326") оставляй как есть без слова "каб.".
-                7. Время бери из столбца "Время" этой же строки в формате "HH:MM" (например "09:05", "09:45").
+                   - Числа и списки кабинетов ("174", "327,331", "247,248,103,315,218,биб,331") оставляй без слова "каб.".
+                8. Время бери из столбца "Время" этой же строки в формате "HH:MM" (заменяй точки на двоеточие: "08.00-08.40" -> "08:00", "08:40").
 
                 Верни СТРОГО валидный JSON без пояснений и без markdown:
-                {"date":"YYYY-MM-DD","class_found":"$targetClass","lessons":[{"number":0,"start":"07:55","end":"08:10","subject":"Разговоры о важном","room":""},{"number":1,"start":"08:15","end":"08:55","subject":"","room":""},{"number":2,"start":"09:05","end":"09:45","subject":"УК ИГ","room":"174"}]}
+                {"date":"YYYY-MM-DD","class_found":"$targetClass","merged_spans":[{"rows":[1,2],"classes":"9А-9И","covers_target":true,"subject":"Пробный ОГЭ математика","room":"316, 318, 340, 315, 1к"}],"lessons":[{"number":1,"start":"08:00","end":"08:40","subject":"Пробный ОГЭ математика","room":"316, 318, 340, 315, 1к"},{"number":2,"start":"08:50","end":"09:30","subject":"Пробный ОГЭ математика","room":"316, 318, 340, 315, 1к"},{"number":3,"start":"09:45","end":"10:25","subject":"Русский язык","room":"326"}]}
             """.trimIndent()
 
             val rawJson = if (ep.isGeminiNative) {
@@ -634,25 +647,93 @@ object PhotoScheduleParser {
         val dateIso = if (DateUtils.parseIsoDate(rawDate) != null) rawDate else fallbackDateIso
 
         val arr = obj.getAsJsonArray("lessons") ?: JsonArray()
-        val lessons = arr.mapIndexedNotNull { idx, el ->
-            if (!el.isJsonObject) return@mapIndexedNotNull null
+        val rowTimes = mutableMapOf<Int, Pair<String, String>>()
+        val lessonsByNumber = linkedMapOf<Int, CustomLesson>()
+
+        arr.forEachIndexed { idx, el ->
+            if (!el.isJsonObject) return@forEachIndexed
             val o = el.asJsonObject
-            val subjectRaw = o.get("subject")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
-            if (subjectRaw.isBlank() || subjectRaw == "-" || subjectRaw == "—" || subjectRaw.equals("пусто", true) || subjectRaw.equals("нет", true)) {
-                return@mapIndexedNotNull null
-            }
-            val subject = expandAbbreviation(subjectRaw)
-            if (subject.isBlank()) return@mapIndexedNotNull null
             val number = o.get("number")?.takeIf { it.isJsonPrimitive }?.asInt ?: (idx + 1)
             val slot = DEFAULT_BELL_SLOTS[number]
             val start = normalizeTime(o.get("start")?.takeIf { it.isJsonPrimitive }?.asString) ?: slot?.first.orEmpty()
             val end = normalizeTime(o.get("end")?.takeIf { it.isJsonPrimitive }?.asString) ?: slot?.second.orEmpty()
-            val room = normalizeRoom(o.get("room")?.takeIf { it.isJsonPrimitive }?.asString)
-            CustomLesson(number = number, startTime = start, endTime = end, subject = subject, room = room)
-        }.sortedBy { it.number }
+            if (start.isNotBlank() || end.isNotBlank()) {
+                rowTimes[number] = start to end
+            }
 
+            val subjectRaw = o.get("subject")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+            if (subjectRaw.isBlank() || subjectRaw == "-" || subjectRaw == "—" || subjectRaw.equals("пусто", true) || subjectRaw.equals("нет", true)) {
+                return@forEachIndexed
+            }
+            val roomRaw = o.get("room")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+            val (subject, room) = splitMergedSubjectAndRoom(subjectRaw, roomRaw)
+            if (subject.isBlank()) return@forEachIndexed
+
+            lessonsByNumber[number] = CustomLesson(
+                number = number,
+                startTime = start,
+                endTime = end,
+                subject = subject,
+                room = room,
+            )
+        }
+
+        // Backfill any covered merged_spans rows that the AI listed in merged_spans but accidentally left blank in lessons
+        val spansArr = obj.getAsJsonArray("merged_spans")
+        if (spansArr != null) {
+            for (spanEl in spansArr) {
+                if (!spanEl.isJsonObject) continue
+                val so = spanEl.asJsonObject
+                val covers = so.get("covers_target")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+                if (!covers) continue
+                val subjRaw = so.get("subject")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                    .ifBlank { so.get("text")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty() }
+                if (subjRaw.isBlank()) continue
+                val rmRaw = so.get("room")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                val (subject, room) = splitMergedSubjectAndRoom(subjRaw, rmRaw)
+                if (subject.isBlank()) continue
+
+                val rowsEl = so.getAsJsonArray("rows") ?: continue
+                for (rEl in rowsEl) {
+                    val rowNum = rEl.takeIf { it.isJsonPrimitive }?.asInt ?: continue
+                    if (!lessonsByNumber.containsKey(rowNum)) {
+                        val t = rowTimes[rowNum] ?: DEFAULT_BELL_SLOTS[rowNum]
+                        lessonsByNumber[rowNum] = CustomLesson(
+                            number = rowNum,
+                            startTime = t?.first.orEmpty(),
+                            endTime = t?.second.orEmpty(),
+                            subject = subject,
+                            room = room,
+                        )
+                    }
+                }
+            }
+        }
+
+        val lessons = lessonsByNumber.values.sortedBy { it.number }
         if (lessons.isEmpty()) error("Не удалось найти уроки для этого класса на фото")
         return ParsedScheduleResult(dateIso = dateIso, lessons = lessons)
+    }
+
+    internal fun splitMergedSubjectAndRoom(rawSubject: String, rawRoom: String): Pair<String, String> {
+        val cleanSubj = rawSubject.trim()
+        val cleanRoom = normalizeRoom(rawRoom)
+        if (cleanRoom.isNotBlank()) {
+            return expandAbbreviation(cleanSubj) to cleanRoom
+        }
+        // Detect trailing room list embedded inside merged Excel cells, e.g.
+        // "Род.яз 247,248,103,315,218,биб,331", "Род.лит247,248,103", "Пробный ОГЭ математика 316, 318, 340, 315, 1к"
+        val embeddedListRegex = Regex(
+            """^(.*?\p{L}\.?)\s*(\d{2,3}[а-яА-Яa-zA-Z]?(?:\s*[,;/]\s*(?:\d{1,3}[а-яА-Яa-zA-Z]?|биб|библ|спортзал|с|c|1к|2к))+)\s*$""",
+            RegexOption.IGNORE_CASE,
+        )
+        val listMatch = embeddedListRegex.find(cleanSubj)
+        if (listMatch != null) {
+            val s = expandAbbreviation(listMatch.groupValues[1].trim())
+            val r = normalizeRoom(listMatch.groupValues[2].trim())
+            if (s.isNotBlank()) return s to r
+        }
+        return expandAbbreviation(cleanSubj) to ""
     }
 
     fun parseFromText(rawText: String, fallbackDateIso: String): ParsedScheduleResult {

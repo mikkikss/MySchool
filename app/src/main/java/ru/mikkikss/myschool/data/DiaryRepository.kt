@@ -25,10 +25,12 @@ class DiaryRepository(
     private val gson = Gson()
     val weekCache = ConcurrentHashMap<String, List<ScheduleEvent>>()
     val quarterRankingCache = ConcurrentHashMap<String, List<RankMember>>()
+    val markDetailsCache = ConcurrentHashMap<Long, MarkDetails>()
 
     fun clearMemoryCaches() {
         weekCache.clear()
         quarterRankingCache.clear()
+        markDetailsCache.clear()
     }
 
     suspend fun exchangeAuthCode(region: Region, code: String, state: String): Result<String> =
@@ -280,23 +282,23 @@ class DiaryRepository(
             }
         }
 
-    suspend fun loadMarkDetails(session: AuthSession, markId: Long, studentId: Long): Result<MarkDetails> =
+    suspend fun loadMarkDetails(
+        session: AuthSession,
+        markId: Long,
+        studentId: Long,
+        forceRefresh: Boolean = false,
+    ): Result<MarkDetails> =
         withContext(Dispatchers.IO) {
+            if (!forceRefresh) {
+                markDetailsCache[markId]?.let { return@withContext Result.success(it) }
+            }
             if (session.isDemo) {
-                return@withContext Result.success(
-                    MarkDetails(
-                        id = markId,
-                        value = "5",
-                        weight = 2,
-                        date = DateUtils.formatIso(DateUtils.today()),
-                        controlFormName = "Практическая работа",
-                        comment = "Отличная работа на уроке!",
-                        teacher = TeacherInfo("Мария", "Кузнецова", "Олеговна"),
-                    )
-                )
+                return@withContext Result.success(DemoData.demoMarkDetails(markId))
             }
             runCatching {
-                ApiClientFactory.regional(session.region).getMarkDetails(session.token, markId, studentId)
+                val res = ApiClientFactory.regional(session.region).getMarkDetails(session.token, markId, studentId)
+                markDetailsCache[markId] = res
+                res
             }
         }
 

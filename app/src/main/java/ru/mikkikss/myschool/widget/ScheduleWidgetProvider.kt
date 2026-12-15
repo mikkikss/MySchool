@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -15,6 +16,7 @@ import ru.mikkikss.myschool.BuildConfig
 import ru.mikkikss.myschool.MainActivity
 import ru.mikkikss.myschool.R
 import ru.mikkikss.myschool.data.DateUtils
+import ru.mikkikss.myschool.data.DemoData
 import ru.mikkikss.myschool.data.LocalStore
 import ru.mikkikss.myschool.data.PhotoScheduleParser
 import java.time.LocalDate
@@ -22,6 +24,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 enum class LessonTiming { PASSED, LIVE, NEXT, UPCOMING }
 
@@ -46,10 +49,54 @@ data class WidgetDayState(
 )
 
 object WidgetScheduleResolver {
+    private val RU_LOCALE = Locale("ru", "RU")
+
+    /**
+     * Capitalizes subject names and makes overly verbose official diary names readable
+     * inside a compact 4x2 home screen widget without breaking short/normal names.
+     */
+    fun formatWidgetSubject(raw: String): String {
+        val expanded = PhotoScheduleParser.expandAbbreviation(raw)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (expanded.isBlank()) return ""
+        val l = expanded.lowercase(RU_LOCALE)
+        val concise = when {
+            l.contains("английск") -> "Английский"
+            l.contains("немецк") -> "Немецкий"
+            l.contains("французск") -> "Французский"
+            l.contains("испанск") -> "Испанский"
+            l.contains("китайск") -> "Китайский"
+            l.contains("государственный") && l.contains("татар") -> "Татарский"
+            l.contains("родной") && l.contains("татар") -> "Родной (тат.)"
+            l.contains("родная") && l.contains("литерат") -> "Родн. литер."
+            l.contains("основы безопасности") -> "ОБЗР"
+            l.contains("вероятность и статистик") -> "Вероятность"
+            l.contains("физическая культура") -> "Физкультура"
+            l.startsWith("труд (") || l == "технология" -> "Труд"
+            l.contains("изобразительное искусств") -> "ИЗО"
+            l.contains("разговоры о важном") -> "Разг. о важном"
+            l.contains("финансовая грамотност") -> "Фин. грамотн."
+            l.contains("индивидуальный проект") -> "Инд. проект"
+            l.contains("пробный огэ") -> expanded.replace(Regex("(?iu)пробный\\s+"), "")
+            l.contains("пробный егэ") -> expanded.replace(Regex("(?iu)пробный\\s+"), "")
+            l.startsWith("иностранный язык") -> "Иностр. язык"
+            l.contains("ин.яз / информат") -> "Ин.яз / Инф."
+            else -> expanded
+        }
+        return concise.replaceFirstChar { ch ->
+            if (ch.isLowerCase()) ch.titlecase(RU_LOCALE) else ch.toString()
+        }
+    }
+
     fun resolve(context: Context): WidgetDayState {
         val store = LocalStore(context)
         val session = store.getSession()
-        val snap = session?.let { store.loadSnapshot(it.regionId) }
+        val snap = when {
+            session == null -> null
+            session.isDemo -> DemoData.buildSnapshot(session.region)
+            else -> store.loadSnapshot(session.regionId)
+        }
         val customMap = store.loadCustomSchedules()
 
         val today = DateUtils.today()
@@ -62,6 +109,15 @@ object WidgetScheduleResolver {
             val tomorrow = today.plusDays(1)
             val tomState = buildForDate(tomorrow, isTomorrow = true, customMap = customMap, snap = snap)
             if (tomState.rows.isNotEmpty()) return tomState
+
+            // On weekends (e.g. Saturday/Sunday) when today & tomorrow have no lessons, preview next school day
+            if (todayState.rows.isEmpty()) {
+                for (ahead in 2L..3L) {
+                    val futureDate = today.plusDays(ahead)
+                    val futureState = buildForDate(futureDate, isTomorrow = true, customMap = customMap, snap = snap)
+                    if (futureState.rows.isNotEmpty()) return futureState
+                }
+            }
         }
         return todayState
     }
@@ -84,7 +140,13 @@ object WidgetScheduleResolver {
             val custom = customMap[dateIso]
             if (custom != null && custom.lessons.isNotEmpty()) {
                 custom.lessons.map { l ->
-                    RawRow(l.number, l.startTime, l.endTime, l.subject, PhotoScheduleParser.normalizeRoom(l.room))
+                    RawRow(
+                        num = l.number,
+                        st = l.startTime,
+                        en = l.endTime,
+                        subj = formatWidgetSubject(l.subject),
+                        room = PhotoScheduleParser.normalizeRoom(l.room),
+                    )
                 }
             } else {
                 diaryDay.mapIndexed { idx, ev ->
@@ -92,7 +154,7 @@ object WidgetScheduleResolver {
                         num = idx + 1,
                         st = DateUtils.timeFromIso(ev.startAt),
                         en = DateUtils.timeFromIso(ev.finishAt),
-                        subj = ev.subjectName ?: ev.title.orEmpty(),
+                        subj = formatWidgetSubject(ev.subjectName ?: ev.title.orEmpty()),
                         room = PhotoScheduleParser.normalizeRoom(ev.roomNumber),
                     )
                 }
@@ -184,18 +246,15 @@ object WidgetScheduleResolver {
         nextIdx: Int,
         now: LocalTime,
     ): Pair<String, String> {
-        fun shortWithRoom(r: WidgetLessonRow): String {
-            return if (r.room.isNotBlank()) "${r.subject} (${r.room})" else r.subject
-        }
-
         if (isTomorrow) {
-            val wd = DateUtils.weekday(date).replaceFirstChar { it.uppercase() }
+            val wd = DateUtils.weekday(date).replaceFirstChar { it.titlecase(RU_LOCALE) }
+            val dayPrefix = if (DateUtils.daysBetweenToday(date) == 1) "Завтра, $wd" else "${DateUtils.shortDay(date)}, $wd"
             val firstTime = rows.firstOrNull()?.startTime?.takeIf { it.isNotBlank() }
             val right = buildString {
                 append("${rows.size} ур.")
                 if (firstTime != null) append(" • с $firstTime")
             }
-            return "Завтра, $wd" to right
+            return dayPrefix to right
         }
 
         if (liveIdx >= 0) {
@@ -203,11 +262,11 @@ object WidgetScheduleResolver {
             val end = parseTime(cur.endTime)
             val leftMins = end?.let { ChronoUnit.MINUTES.between(now, it).toInt().coerceAtLeast(1) }
             val leftStr = buildString {
-                append("Сейчас: ${shortWithRoom(cur)}")
+                append("Сейчас: ${cur.subject}")
                 if (leftMins != null) append(" • ${leftMins}м")
             }
             val rightStr = if (nextIdx in rows.indices) {
-                "Далее: ${shortWithRoom(rows[nextIdx])}"
+                "Далее: ${rows[nextIdx].subject}"
             } else {
                 "Последний"
             }
@@ -219,16 +278,16 @@ object WidgetScheduleResolver {
             val st = parseTime(nxt.startTime)
             val mins = st?.let { ChronoUnit.MINUTES.between(now, it).toInt() }
             val leftStr = when {
-                mins != null && mins in 1..90 -> "Через ${mins}м: ${shortWithRoom(nxt)}"
-                nxt.startTime.isNotBlank() -> "В ${nxt.startTime}: ${shortWithRoom(nxt)}"
-                else -> "Далее: ${shortWithRoom(nxt)}"
+                mins != null && mins in 1..90 -> "Через ${mins}м: ${nxt.subject}"
+                nxt.startTime.isNotBlank() -> "В ${nxt.startTime}: ${nxt.subject}"
+                else -> "Далее: ${nxt.subject}"
             }
             val after = rows.getOrNull(nextIdx + 1)
             val rightStr = if (after != null) "Затем: ${after.subject}" else "${rows.size} ур."
             return leftStr to rightStr
         }
 
-        return "${DateUtils.shortDay(date)}" to "${rows.size} ур."
+        return DateUtils.shortDay(date) to "${rows.size} ур."
     }
 
     private fun computeNextTickMillis(
@@ -238,7 +297,15 @@ object WidgetScheduleResolver {
         liveIdx: Int,
         nextIdx: Int,
     ): Long? {
-        if (isTomorrow) return null
+        val nowMs = System.currentTimeMillis()
+        if (isTomorrow) {
+            // Wake once at 07:00 tomorrow morning so the widget switches cleanly from "Завтра" to "Сегодня"
+            val morningMs = LocalDateTime.of(date, LocalTime.of(7, 0))
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+            return morningMs.takeIf { it > nowMs + 60_000L }
+        }
         val targetTime = when {
             liveIdx >= 0 -> parseTime(rows[liveIdx].endTime)?.plusMinutes(1)
             nextIdx >= 0 -> parseTime(rows[nextIdx].startTime)
@@ -249,10 +316,8 @@ object WidgetScheduleResolver {
             .atZone(ZoneId.systemDefault())
             .toInstant()
             .toEpochMilli()
-        val nowMs = System.currentTimeMillis()
-        // Schedule next auto-update in 1..25 minutes so "Сейчас / Далее" stays accurate
         val minTick = nowMs + 60_000L
-        val maxTick = nowMs + 15 * 60_000L
+        val maxTick = nowMs + 5 * 60_000L
         return targetMillis.coerceIn(minTick, maxTick)
     }
 
@@ -288,7 +353,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_REFRESH = "${BuildConfig.APPLICATION_ID}.widget.ACTION_REFRESH"
-        const val EXTRA_COMPACT_WIDTH = "compact_width"
+        const val EXTRA_WIDTH_DP = "width_dp"
 
         fun refreshAll(context: Context) {
             runCatching {
@@ -307,16 +372,25 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         private fun updateOneWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
             val state = WidgetScheduleResolver.resolve(context)
             val opts = mgr.getAppWidgetOptions(widgetId)
-            val minWidthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
-            val minHeightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
-            val isNarrow = minWidthDp in 1..225
-            val isVeryShort = minHeightDp in 1..95
+            val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val effectiveWidthDp = if (isLandscape) {
+                opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 320)
+            } else {
+                opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280)
+            }
+            val effectiveHeightDp = if (isLandscape) {
+                opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+            } else {
+                opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
+            }
+            val isNarrow = effectiveWidthDp in 1..225
+            val isVeryShort = effectiveHeightDp in 1..95
 
             val views = RemoteViews(context.packageName, R.layout.widget_schedule)
 
             // Responsive padding for landscape / tight 4x2 / tall 4x4
             val density = context.resources.displayMetrics.density
-            val padH = ((if (isNarrow) 8 else 10) * density).toInt()
+            val padH = ((if (isNarrow) 7 else 9) * density).toInt()
             val padV = ((if (isVeryShort) 5 else 8) * density).toInt()
             views.setViewPadding(R.id.widget_root, padH, padV, padH, padV)
 
@@ -347,22 +421,25 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_empty, openPi)
             views.setPendingIntentTemplate(R.id.widget_lessons_list, openPi)
 
-            // Bind RemoteViewsService for compact high-density scrollable lesson list
+            // Bucket width so orientation/resize changes refresh the RemoteViewsFactory cleanly
+            val widthBucket = when {
+                isNarrow -> 200
+                effectiveWidthDp >= 390 -> 400
+                else -> 300
+            }
             val svcIntent = Intent(context, ScheduleWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                putExtra(EXTRA_COMPACT_WIDTH, isNarrow)
-                data = Uri.parse("myschool://widget/$widgetId/$isNarrow")
+                putExtra(EXTRA_WIDTH_DP, effectiveWidthDp)
+                data = Uri.parse("myschool://widget/$widgetId/$widthBucket")
             }
             @Suppress("DEPRECATION")
             views.setRemoteAdapter(R.id.widget_lessons_list, svcIntent)
             views.setEmptyView(R.id.widget_lessons_list, R.id.widget_empty)
-            if (state.activeScrollIndex > 0) {
-                views.setScrollPosition(R.id.widget_lessons_list, state.activeScrollIndex)
-            }
+            views.setScrollPosition(R.id.widget_lessons_list, state.activeScrollIndex)
 
             mgr.updateAppWidget(widgetId, views)
 
-            // Schedule lightweight next-bell update so "Сейчас / Далее" flips automatically
+            // Schedule lightweight next-bell update so "Сейчас / Далее" stays accurate
             state.nextTickMillis?.let { tickAt ->
                 scheduleAutoTick(context, tickAt)
             }

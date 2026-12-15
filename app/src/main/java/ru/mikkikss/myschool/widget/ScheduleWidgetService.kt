@@ -10,16 +10,18 @@ import ru.mikkikss.myschool.R
 
 class ScheduleWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
-        val compact = intent.getBooleanExtra(ScheduleWidgetProvider.EXTRA_COMPACT_WIDTH, false)
-        return ScheduleWidgetFactory(applicationContext, compact)
+        val widthDp = intent.getIntExtra(ScheduleWidgetProvider.EXTRA_WIDTH_DP, 280)
+        return ScheduleWidgetFactory(applicationContext, widthDp)
     }
 }
 
 private class ScheduleWidgetFactory(
     private val context: Context,
-    private val compactWidth: Boolean,
+    private val widthDp: Int,
 ) : RemoteViewsService.RemoteViewsFactory {
 
+    private val compactWidth: Boolean = widthDp in 1..225
+    private val wideLayout: Boolean = widthDp >= 390
     private var items: List<WidgetLessonRow> = emptyList()
 
     override fun onCreate() {
@@ -49,14 +51,17 @@ private class ScheduleWidgetFactory(
         views.setTextViewText(R.id.widget_item_time, timeText)
         views.setTextViewText(R.id.widget_item_subject, row.subject)
 
-        // Row background, bar color, text brightness, and live/next badge
+        // Only show inline "Сейчас"/"Далее" pill on genuinely wide layouts with short room numbers,
+        // so normal 4x2 widgets never squeeze the subject name to "а..."
+        val canShowInlineTag = wideLayout && row.room.length <= 5
+
         when (row.timing) {
             LessonTiming.LIVE -> {
                 views.setInt(R.id.widget_item_root, "setBackgroundResource", R.drawable.widget_item_bg_live)
                 views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#5C85FF"))
                 views.setTextColor(R.id.widget_item_time, Color.parseColor("#A8C4FF"))
                 views.setTextColor(R.id.widget_item_subject, Color.parseColor("#FFFFFF"))
-                if (!compactWidth) {
+                if (canShowInlineTag) {
                     views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
                     views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_blue)
                     views.setTextViewText(R.id.widget_item_tag, "Сейчас")
@@ -70,7 +75,7 @@ private class ScheduleWidgetFactory(
                 views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#38B2AC"))
                 views.setTextColor(R.id.widget_item_time, Color.parseColor("#81E6D9"))
                 views.setTextColor(R.id.widget_item_subject, Color.parseColor("#F4F6FB"))
-                if (!compactWidth) {
+                if (canShowInlineTag) {
                     views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
                     views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_next)
                     views.setTextViewText(R.id.widget_item_tag, "Далее")
