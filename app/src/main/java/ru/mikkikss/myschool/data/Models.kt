@@ -140,7 +140,7 @@ data class EventHomeworkEntry(
 )
 
 data class EventMark(
-    @SerializedName("id") val id: Long = 0L,
+    @SerializedName(value = "id", alternate = ["mark_id", "markId"]) val id: Long = 0L,
     @SerializedName("value") val value: String = "",
     @SerializedName("weight") val weight: Int = 1,
     @SerializedName("comment") val comment: String? = null,

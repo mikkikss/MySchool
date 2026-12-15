@@ -345,6 +345,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return repo.loadMarkDetails(session, markId, studentId, forceRefresh = forceRefresh)
     }
 
+    /**
+     * Resolves a canonical family/mobile mark ID for marks coming from eventcalendar/schedule,
+     * where `EventMark.id` may be missing (0) or differ from the `marks/{mark_id}` endpoint ID.
+     * Returns (primaryMarkId, alternateMarkId).
+     */
+    fun resolveScheduleMarkIds(
+        rawMarkId: Long,
+        subjectId: Long?,
+        subjectName: String,
+        value: String,
+        weight: Int,
+        controlForm: String?,
+        dateIso: String?,
+    ): Pair<Long, Long?> {
+        val snap = _uiState.value.snapshot ?: return rawMarkId to null
+        val targetVal = value.trim()
+        val targetDate = dateIso?.take(10).orEmpty()
+        val targetForm = controlForm?.trim().orEmpty()
+
+        data class Candidate(
+            val id: Long,
+            val subjectId: Long,
+            val subjectName: String,
+            val value: String,
+            val weight: Int,
+            val form: String,
+            val date: String,
+        )
+
+        val candidates = buildList {
+            snap.marksByDate.forEach { m ->
+                if (m.id > 0L) add(Candidate(m.id, m.subjectId, m.subjectName, m.value.trim(), m.weight, m.controlFormName.trim(), m.lessonDate.take(10)))
+            }
+            snap.subjectMarks.forEach { s ->
+                s.periods?.forEach { p ->
+                    p.marks.forEach { g ->
+                        if (g.id > 0L) add(Candidate(g.id, s.subjectId, s.subjectName, g.value.trim(), g.weight, g.controlFormName.trim(), g.date.take(10)))
+                    }
+                }
+            }
+        }.distinctBy { it.id }
+
+        if (rawMarkId > 0L && candidates.any { it.id == rawMarkId }) {
+            return rawMarkId to null
+        }
+
+        val bestMatch = candidates
+            .filter { c ->
+                c.value.equals(targetVal, ignoreCase = true) &&
+                    ((subjectId != null && subjectId > 0L && c.subjectId == subjectId) ||
+                        PhotoScheduleParser.subjectsMatch(subjectName, c.subjectName))
+            }
+            .map { c ->
+                var score = 0
+                if (targetDate.isNotBlank() && c.date == targetDate) score += 100
+                else if (targetDate.isNotBlank() && c.date.isNotBlank()) {
+                    val d1 = DateUtils.parseIsoDate(targetDate)
+                    val d2 = DateUtils.parseIsoDate(c.date)
+                    if (d1 != null && d2 != null) {
+                        val diff = kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(d1, d2))
+                        if (diff <= 1L) score += 50 else if (diff <= 3L) score += 10 else score -= 80
+                    }
+                }
+                if (c.weight == weight) score += 20
+                if (targetForm.isNotBlank() && c.form.equals(targetForm, ignoreCase = true)) score += 30
+                c to score
+            }
+            .filter { it.second >= 40 }
+            .maxByOrNull { it.second }
+            ?.first
+
+        return when {
+            bestMatch != null && rawMarkId > 0L && bestMatch.id != rawMarkId -> bestMatch.id to rawMarkId
+            bestMatch != null -> bestMatch.id to null
+            else -> rawMarkId to null
+        }
+    }
+
     suspend fun getSubjectRankingMembers(subjectId: Long): Result<List<RankMember>> {
         val session = _uiState.value.session ?: return Result.failure(Exception("Нет сессии"))
         val child = _uiState.value.activeChild ?: return Result.failure(Exception("Нет профиля"))

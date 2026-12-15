@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.mikkikss.myschool.data.CustomLesson
+import ru.mikkikss.myschool.data.EventMark
 import ru.mikkikss.myschool.data.GradeCalculator
 import ru.mikkikss.myschool.data.GradeCalculator.WeightedGrade
 import ru.mikkikss.myschool.data.MarkDetails
@@ -268,5 +270,31 @@ class GradeCalculatorTest {
         assertEquals("12:30", parsed.lessons[3].endTime)
         assertEquals("Родной язык", parsed.lessons[3].subject)
         assertEquals("247,248,103,315,218,биб,331", parsed.lessons[3].room)
+    }
+
+    @Test
+    fun photoSubjectsMatchPeAndCompoundSubgroupsAndEventMarkAlternates() {
+        assertTrue(PhotoScheduleParser.subjectsMatch("Физкультура", "Физическая культура"))
+        assertTrue(PhotoScheduleParser.subjectsMatch("Физ-ра", "Физическая культура"))
+        assertFalse(PhotoScheduleParser.subjectsMatch("Физкультура", "Физика"))
+        assertFalse(PhotoScheduleParser.subjectsMatch("Физика", "Физическая культура"))
+        assertTrue(PhotoScheduleParser.subjectsMatch("Ин.яз / Информатика", "Информатика"))
+        assertTrue(PhotoScheduleParser.subjectsMatch("Ин.яз / Информатика", "Иностранный (английский) язык"))
+        assertTrue(PhotoScheduleParser.subjectsMatch("Родной язык", "Государственный (татарский) язык Республики Татарстан"))
+
+        val peLesson = CustomLesson(5, "11:45", "12:25", "Физкультура", "Спортзал")
+        val peEvent = ScheduleEvent(
+            id = 77L,
+            subjectId = 9L,
+            subjectName = "Физическая культура",
+            startAt = "2026-12-15T11:45:00",
+            marks = listOf(EventMark(id = 555L, value = "5", weight = 1)),
+        )
+        val matched = PhotoScheduleParser.matchDayLessons(listOf(peLesson), listOf(peEvent))
+        assertEquals(77L, matched[0]?.id)
+        assertEquals("5", matched[0]?.marks?.firstOrNull()?.value)
+
+        val altMark = Gson().fromJson("""{"mark_id":987654,"value":"5","weight":2}""", EventMark::class.java)
+        assertEquals(987654L, altMark.id)
     }
 }

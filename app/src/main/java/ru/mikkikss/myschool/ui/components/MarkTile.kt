@@ -114,20 +114,39 @@ fun MarkDetailSheetContent(
     fallbackComment: String?,
     fallbackDate: String?,
     viewModel: MainViewModel,
+    alternateMarkId: Long? = null,
 ) {
-    var details by remember(markId) { mutableStateOf<MarkDetails?>(null) }
-    var loading by remember(markId) { mutableStateOf(markId > 0L) }
-    var loadFailed by remember(markId) { mutableStateOf(false) }
-    var retryTick by remember(markId) { mutableIntStateOf(0) }
+    var details by remember(markId, alternateMarkId) { mutableStateOf<MarkDetails?>(null) }
+    var loading by remember(markId, alternateMarkId) {
+        mutableStateOf(markId > 0L || (alternateMarkId != null && alternateMarkId > 0L))
+    }
+    var loadFailed by remember(markId, alternateMarkId) { mutableStateOf(false) }
+    var retryTick by remember(markId, alternateMarkId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(markId, retryTick) {
-        if (markId > 0L) {
+    LaunchedEffect(markId, alternateMarkId, retryTick) {
+        val idsToTry = listOfNotNull(
+            markId.takeIf { it > 0L },
+            alternateMarkId?.takeIf { it > 0L && it != markId },
+        )
+        if (idsToTry.isNotEmpty()) {
             loading = true
             loadFailed = false
-            val res = viewModel.getMarkDetails(markId, forceRefresh = retryTick > 0)
-            res.onSuccess {
-                details = it
-            }.onFailure {
+            var best: MarkDetails? = null
+            var anySuccess = false
+            for (candidateId in idsToTry) {
+                val res = viewModel.getMarkDetails(candidateId, forceRefresh = retryTick > 0)
+                val data = res.getOrNull()
+                if (data != null) {
+                    anySuccess = true
+                    if (best == null || !data.classResults?.sortedDistributions.isNullOrEmpty()) {
+                        best = data
+                    }
+                    if (!data.classResults?.sortedDistributions.isNullOrEmpty()) break
+                }
+            }
+            if (anySuccess) {
+                details = best
+            } else {
                 loadFailed = true
             }
             loading = false
@@ -307,7 +326,7 @@ fun MarkDetailSheetContent(
                     }
                 }
             }
-            markId > 0L -> {
+            else -> {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),

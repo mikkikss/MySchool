@@ -101,6 +101,13 @@ private const val WEEK_PAGER_CENTER = 50
 private const val DAY_PAGER_CENTER = WEEK_PAGER_CENTER * 7
 private val WEEKDAY_SHORT = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 
+private data class ScheduleMarkSelection(
+    val subjectId: Long?,
+    val subjectName: String,
+    val dateIso: String,
+    val mark: EventMark,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(
@@ -116,7 +123,7 @@ fun ScheduleScreen(
     val dayPagerState = rememberPagerState(initialPage = initialDayPage, pageCount = { (WEEK_PAGER_CENTER * 2 + 1) * 7 })
 
     var selectedLessonId by remember { mutableStateOf<Long?>(null) }
-    var selectedMark by remember { mutableStateOf<Pair<String, EventMark>?>(null) }
+    var selectedMark by remember { mutableStateOf<ScheduleMarkSelection?>(null) }
     var showPhotoSheet by remember { mutableStateOf(false) }
     var fullScreenPhotoPath by remember { mutableStateOf<String?>(null) }
     var preferDiaryDates by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -352,6 +359,57 @@ fun ScheduleScreen(
                     .filter { it.startAt.startsWith(pageDateIso) }
                     .sortedBy { it.startAt }
             }
+            val daySnapshotMarks = remember(uiState.snapshot, pageDateIso) {
+                val seen = HashSet<Long>()
+                buildList {
+                    uiState.snapshot?.marksByDate.orEmpty()
+                        .filter { it.lessonDate.startsWith(pageDateIso) }
+                        .forEach { m ->
+                            if (seen.add(m.id)) {
+                                add(
+                                    Triple(
+                                        m.subjectId,
+                                        m.subjectName,
+                                        EventMark(
+                                            id = m.id,
+                                            value = m.value,
+                                            weight = m.weight,
+                                            comment = m.comment,
+                                            controlFormName = m.controlFormName,
+                                            isExam = m.isExam,
+                                            isPoint = m.isPoint,
+                                            date = m.lessonDate,
+                                        ),
+                                    )
+                                )
+                            }
+                        }
+                    uiState.snapshot?.subjectMarks.orEmpty().forEach { s ->
+                        s.periods?.forEach { p ->
+                            p.marks.filter { it.date.startsWith(pageDateIso) }.forEach { g ->
+                                if (seen.add(g.id)) {
+                                    add(
+                                        Triple(
+                                            s.subjectId,
+                                            s.subjectName,
+                                            EventMark(
+                                                id = g.id,
+                                                value = g.value,
+                                                weight = g.weight,
+                                                comment = g.comment,
+                                                controlFormName = g.controlFormName,
+                                                isExam = g.isExam,
+                                                isPoint = g.isPoint,
+                                                date = g.date,
+                                            ),
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             val customSchedule = uiState.customSchedules[pageDateIso]
             val showCustom = customSchedule != null && pageDateIso !in preferDiaryDates
 
@@ -360,6 +418,7 @@ fun ScheduleScreen(
                 isToday = pageDate == today,
                 weekEventsLoaded = weekEvents != null,
                 dayEvents = dayEvents,
+                daySnapshotMarks = daySnapshotMarks,
                 customSchedule = customSchedule,
                 showCustom = showCustom,
                 showLessonNumbers = uiState.settings.showLessonNumbers,
@@ -370,7 +429,14 @@ fun ScheduleScreen(
                 onOpenPhotoFullscreen = { path -> fullScreenPhotoPath = path },
                 onOpenPhotoEditor = { showPhotoSheet = true },
                 onOpenLesson = { id -> selectedLessonId = id },
-                onOpenMark = { subj, m -> selectedMark = subj to m },
+                onOpenMark = { subjId, subj, m ->
+                    selectedMark = ScheduleMarkSelection(
+                        subjectId = subjId,
+                        subjectName = subj,
+                        dateIso = m.date?.take(10)?.takeIf { it.isNotBlank() } ?: pageDateIso,
+                        mark = m,
+                    )
+                },
             )
         }
     }
@@ -384,27 +450,44 @@ fun ScheduleScreen(
                 lessonId = id,
                 uiState = uiState,
                 viewModel = viewModel,
-                onMarkClick = { subj, mark ->
+                onMarkClick = { subjId, subj, dateStr, mark ->
                     selectedLessonId = null
-                    selectedMark = subj to mark
+                    selectedMark = ScheduleMarkSelection(
+                        subjectId = subjId,
+                        subjectName = subj,
+                        dateIso = mark.date?.take(10)?.takeIf { it.isNotBlank() } ?: dateStr.take(10),
+                        mark = mark,
+                    )
                 },
             )
         }
     }
 
-    selectedMark?.let { (subj, mark) ->
+    selectedMark?.let { sel ->
+        val (primaryId, altId) = remember(sel, uiState.snapshot) {
+            viewModel.resolveScheduleMarkIds(
+                rawMarkId = sel.mark.id,
+                subjectId = sel.subjectId,
+                subjectName = sel.subjectName,
+                value = sel.mark.value,
+                weight = sel.mark.weight,
+                controlForm = sel.mark.controlFormName,
+                dateIso = sel.dateIso,
+            )
+        }
         ModalBottomSheet(
             onDismissRequest = { selectedMark = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             MarkDetailSheetContent(
-                markId = mark.id,
-                subjectName = subj,
-                fallbackValue = mark.value,
-                fallbackWeight = mark.weight,
-                fallbackForm = mark.controlFormName,
-                fallbackComment = mark.comment,
-                fallbackDate = mark.date,
+                markId = primaryId,
+                alternateMarkId = altId,
+                subjectName = sel.subjectName,
+                fallbackValue = sel.mark.value,
+                fallbackWeight = sel.mark.weight,
+                fallbackForm = sel.mark.controlFormName,
+                fallbackComment = sel.mark.comment,
+                fallbackDate = sel.dateIso,
                 viewModel = viewModel,
             )
         }
@@ -443,6 +526,7 @@ private fun DaySchedulePage(
     isToday: Boolean,
     weekEventsLoaded: Boolean,
     dayEvents: List<ScheduleEvent>,
+    daySnapshotMarks: List<Triple<Long, String, EventMark>>,
     customSchedule: CustomDaySchedule?,
     showCustom: Boolean,
     showLessonNumbers: Boolean,
@@ -451,8 +535,34 @@ private fun DaySchedulePage(
     onOpenPhotoFullscreen: (String) -> Unit,
     onOpenPhotoEditor: () -> Unit,
     onOpenLesson: (Long) -> Unit,
-    onOpenMark: (String, EventMark) -> Unit,
+    onOpenMark: (Long?, String, EventMark) -> Unit,
 ) {
+    val customLessons = customSchedule?.lessons.orEmpty()
+    val matchedEvents = remember(customLessons, dayEvents) {
+        if (customLessons.isEmpty()) emptyList()
+        else PhotoScheduleParser.matchDayLessons(customLessons, dayEvents)
+    }
+    val perLessonMarks = remember(customLessons, matchedEvents, daySnapshotMarks) {
+        if (customLessons.isEmpty()) emptyList()
+        else {
+            val usedFallbackMarkIds = mutableSetOf<Long>()
+            customLessons.mapIndexed { idx, lesson ->
+                val matched = matchedEvents.getOrNull(idx)
+                val fromEvent = matched?.marks.orEmpty()
+                if (fromEvent.isNotEmpty()) {
+                    fromEvent.forEach { if (it.id > 0L) usedFallbackMarkIds += it.id }
+                    fromEvent
+                } else {
+                    val extra = daySnapshotMarks.filter { (_, subjName, m) ->
+                        m.id !in usedFallbackMarkIds && PhotoScheduleParser.subjectsMatch(lesson.subject, subjName)
+                    }
+                    extra.forEach { usedFallbackMarkIds += it.third.id }
+                    extra.map { it.third }
+                }
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -555,15 +665,17 @@ private fun DaySchedulePage(
                 }
             } else {
                 customSchedule.lessons.forEachIndexed { idx, lesson ->
-                    val matched = PhotoScheduleParser.matchDiaryEvent(lesson, dayEvents)
+                    val matched = matchedEvents.getOrNull(idx)
+                    val displayMarks = perLessonMarks.getOrNull(idx).orEmpty()
                     item(key = "custom_${customSchedule.dateIso}_${lesson.number}_$idx") {
                         CustomLessonCard(
                             lesson = lesson,
                             isToday = isToday,
                             showLessonNumber = showLessonNumbers,
                             matchedDiaryEvent = matched,
+                            displayMarks = displayMarks,
                             onOpenLesson = { if (matched != null && matched.isLesson) onOpenLesson(matched.id) },
-                            onOpenMark = { m -> onOpenMark(lesson.subject, m) },
+                            onOpenMark = { m -> onOpenMark(matched?.subjectId, matched?.subjectName ?: lesson.subject, m) },
                         )
                     }
                     if (showBreaks && idx < customSchedule.lessons.lastIndex) {
@@ -614,7 +726,7 @@ private fun DaySchedulePage(
                                 event = event,
                                 lessonNumber = if (showLessonNumbers && event.isLesson) idx + 1 else null,
                                 onOpenLesson = { if (event.isLesson) onOpenLesson(event.id) },
-                                onOpenMark = { m -> onOpenMark(event.subjectName ?: event.title ?: "", m) },
+                                onOpenMark = { m -> onOpenMark(event.subjectId, event.subjectName ?: event.title ?: "", m) },
                             )
                         }
                         if (showBreaks && idx < dayEvents.lastIndex) {
@@ -692,6 +804,7 @@ private fun CustomLessonCard(
     isToday: Boolean,
     showLessonNumber: Boolean,
     matchedDiaryEvent: ScheduleEvent?,
+    displayMarks: List<EventMark>,
     onOpenLesson: () -> Unit,
     onOpenMark: (EventMark) -> Unit,
 ) {
@@ -745,9 +858,9 @@ private fun CustomLessonCard(
                         modifier = Modifier.weight(1f),
                     )
 
-                    if (!matchedDiaryEvent?.marks.isNullOrEmpty()) {
+                    if (displayMarks.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            matchedDiaryEvent!!.marks!!.forEach { m ->
+                            displayMarks.forEach { m ->
                                 MarkTile(value = m.value, weight = m.weight, size = 34.dp) { onOpenMark(m) }
                             }
                         }
@@ -934,7 +1047,7 @@ private fun LessonDetailSheet(
     lessonId: Long,
     uiState: MainUiState,
     viewModel: MainViewModel,
-    onMarkClick: (String, EventMark) -> Unit,
+    onMarkClick: (Long?, String, String, EventMark) -> Unit,
 ) {
     val context = LocalContext.current
     var details by remember(lessonId) { mutableStateOf<LessonDetails?>(null) }
@@ -1059,7 +1172,7 @@ private fun LessonDetailSheet(
                                 Spacer(Modifier.height(4.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(info.marks) { m ->
-                                        MarkTile(m.value, m.weight) { onMarkClick(info.subjectName, m) }
+                                        MarkTile(m.value, m.weight) { onMarkClick(info.subjectId, info.subjectName, info.date, m) }
                                     }
                                 }
                             }

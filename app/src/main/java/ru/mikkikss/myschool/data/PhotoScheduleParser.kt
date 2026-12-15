@@ -828,35 +828,124 @@ object PhotoScheduleParser {
         return "${m.groupValues[1].padStart(2, '0')}:${m.groupValues[2]}"
     }
 
-    fun matchDiaryEvent(lesson: CustomLesson, dayEvents: List<ScheduleEvent>): ScheduleEvent? {
-        val target = normalizeSubjectKey(lesson.subject)
-        if (target.length < 2) return null
-        return dayEvents.firstOrNull { ev ->
-            val evKey = normalizeSubjectKey(ev.subjectName ?: ev.title ?: "")
-            evKey.isNotBlank() && (evKey == target || evKey.contains(target) || target.contains(evKey))
+    fun subjectsMatch(nameA: String, nameB: String): Boolean {
+        val keysA = normalizeSubjectKeys(nameA)
+        val keysB = normalizeSubjectKeys(nameB)
+        if (keysA.isEmpty() || keysB.isEmpty()) return false
+        return keysA.any { a ->
+            keysB.any { b -> a == b || (a.length >= 4 && b.length >= 4 && (a.contains(b) || b.contains(a))) }
         }
     }
 
-    private fun normalizeSubjectKey(name: String): String {
+    fun matchDiaryEvent(lesson: CustomLesson, dayEvents: List<ScheduleEvent>): ScheduleEvent? {
+        val candidates = dayEvents.filter { ev ->
+            subjectsMatch(lesson.subject, ev.subjectName ?: ev.title ?: "")
+        }
+        if (candidates.isEmpty()) return null
+        if (candidates.size == 1) return candidates.first()
+        val lessonMin = timeToMinutes(lesson.startTime)
+        return candidates.minByOrNull { ev ->
+            val evMin = timeToMinutes(DateUtils.timeFromIso(ev.startAt))
+            val timePenalty = if (lessonMin != null && evMin != null) kotlin.math.abs(lessonMin - evMin) else 999
+            val markBonus = if (!ev.marks.isNullOrEmpty()) -15 else 0
+            timePenalty + markBonus
+        }
+    }
+
+    /**
+     * Matches every photo-schedule lesson to its corresponding diary event (preferring unused events
+     * closest in time, and merging marks if a single photo lesson corresponds to multiple same-subject
+     * diary events on that day).
+     */
+    fun matchDayLessons(
+        lessons: List<CustomLesson>,
+        dayEvents: List<ScheduleEvent>,
+    ): List<ScheduleEvent?> {
+        val usedIndices = mutableSetOf<Int>()
+        val matchedPerLesson = lessons.map { lesson ->
+            val candidates = dayEvents.withIndex().filter { (_, ev) ->
+                subjectsMatch(lesson.subject, ev.subjectName ?: ev.title ?: "")
+            }
+            if (candidates.isEmpty()) return@map null
+            val pool = candidates.filter { it.index !in usedIndices }.ifEmpty { candidates }
+            val lessonMin = timeToMinutes(lesson.startTime)
+            val chosen = pool.minByOrNull { (_, ev) ->
+                val evMin = timeToMinutes(DateUtils.timeFromIso(ev.startAt))
+                if (lessonMin != null && evMin != null) kotlin.math.abs(lessonMin - evMin) else 999
+            } ?: pool.first()
+            usedIndices += chosen.index
+            chosen.value
+        }
+
+        // If any leftover diary event has marks for a subject that appears once on the photo schedule,
+        // fold those marks onto the matched event so no mark is hidden in photo mode.
+        val unmatchedWithMarks = dayEvents.withIndex().filter { (idx, ev) ->
+            idx !in usedIndices && !ev.marks.isNullOrEmpty()
+        }
+        if (unmatchedWithMarks.isEmpty()) return matchedPerLesson
+
+        return matchedPerLesson.mapIndexed { idx, baseEv ->
+            if (baseEv == null) return@mapIndexed null
+            val lesson = lessons[idx]
+            val extraMarks = unmatchedWithMarks
+                .filter { (_, ev) -> subjectsMatch(lesson.subject, ev.subjectName ?: ev.title ?: "") }
+                .flatMap { it.value.marks.orEmpty() }
+            if (extraMarks.isEmpty()) baseEv
+            else {
+                val combined = (baseEv.marks.orEmpty() + extraMarks)
+                    .distinctBy { "${it.id}_${it.value}_${it.weight}_${it.controlFormName}" }
+                baseEv.copy(marks = combined)
+            }
+        }
+    }
+
+    private fun timeToMinutes(hhmm: String): Int? {
+        val parts = hhmm.trim().split(":")
+        if (parts.size < 2) return null
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        return h * 60 + m
+    }
+
+    internal fun normalizeSubjectKeys(name: String): Set<String> {
+        val raw = name.trim()
+        if (raw.isBlank()) return emptySet()
+        val parts = raw.split('/', '|', '+').map { it.trim() }.filter { it.isNotBlank() }
+        val out = linkedSetOf<String>()
+        for (part in parts) {
+            val k = singleSubjectKey(part)
+            if (k.length >= 2) out += k
+        }
+        return out
+    }
+
+    private fun singleSubjectKey(name: String): String {
         val l = name.lowercase(Locale.ROOT).trim()
         return when {
-            l.contains("англ") || l.contains("иностр") || l.contains("ин.яз") -> "иностранный"
+            l.contains("англ") || l.contains("иностр") || l.contains("ин.яз") || l.contains("ин яз") || l == "ин." || l == "ин" ||
+                l.contains("немец") || l.contains("франц") -> "иностранный"
             l.contains("рус") -> "русский"
-            l.contains("родн") || l.contains("татар") || l.contains("государств") -> "родной"
+            (l.contains("родн") || l.contains("род.")) && l.contains("лит") -> "родная_литература"
+            l.contains("родн") || l.contains("род.") || l.contains("татар") || l.contains("государств") -> "родной"
             l.contains("литер") -> "литература"
-            l.contains("физ-р") || l.contains("физк") -> "физкультура"
+            l.contains("физ-р") || l.contains("физр") || l.contains("физк") || l.contains("физическ") || l == "фк" -> "физкультура"
             l.contains("физик") -> "физика"
             l.contains("алгеб") -> "алгебра"
-            l.contains("геомет") -> "геометрия"
-            l.contains("вероят") || l.contains("вист") -> "вероятность"
-            l.contains("информ") -> "информатика"
+            l.contains("геомет") || l.contains("гемот") -> "геометрия"
+            l.contains("матем") -> "математика"
+            l.contains("вероят") || l.contains("вист") || l.contains("статист") -> "вероятность"
+            l.contains("информ") || l.contains("инфор") || l == "инф" || l == "инф." || l.contains("икт") -> "информатика"
             l.contains("хим") -> "химия"
             l.contains("биолог") -> "биология"
             l.contains("истор") -> "история"
             l.contains("обществ") -> "обществознание"
             l.contains("географ") -> "география"
-            l.contains("обзр") || l.contains("безопасн") -> "обзр"
+            l.contains("обзр") || l.contains("обж") || l.contains("безопасн") -> "обзр"
             l.contains("труд") || l.contains("технолог") -> "труд"
+            l.contains("изо") -> "изо"
+            l.contains("музык") -> "музыка"
+            l.contains("разговор") -> "разговоры"
+            l.contains("финанс") -> "финансовая"
             else -> l.replace(Regex("[^а-яa-z0-9]"), "").take(8)
         }
     }
