@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
@@ -44,6 +45,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -75,10 +77,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.mikkikss.myschool.data.CustomDaySchedule
 import ru.mikkikss.myschool.data.CustomLesson
 import ru.mikkikss.myschool.data.DateUtils
+import ru.mikkikss.myschool.data.LocalOcrProfile
+import ru.mikkikss.myschool.data.LocalOcrProgress
+import ru.mikkikss.myschool.data.LocalScheduleOcrEngine
 import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
@@ -115,8 +122,16 @@ fun PhotoScheduleSheet(
     }
 
     var isParsing by remember { mutableStateOf(false) }
+    var parsingLocal by remember { mutableStateOf(false) }
+    var localProgress by remember { mutableStateOf<LocalOcrProgress?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val activeLocalProfile = remember(uiState.settings.localOcrProfileId) {
+        LocalOcrProfile.fromId(uiState.settings.localOcrProfileId)
+    }
+    var localModelsReady by remember(activeLocalProfile) {
+        mutableStateOf(LocalScheduleOcrEngine.isProfileReady(context, activeLocalProfile))
+    }
     var showPasteBox by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
     var showFullPhoto by remember { mutableStateOf(false) }
@@ -127,14 +142,50 @@ fun PhotoScheduleSheet(
     }
     val activeAiModel = uiState.settings.aiModel.trim().ifBlank { activeAiEndpoint.defaultModel }
     val isAiConfigured = uiState.settings.aiApiKey.isNotBlank() || uiState.settings.aiBaseUrl.isNotBlank()
+    val preferLocal = uiState.settings.preferLocalPhotoOcr
 
     val knownSubjects = remember(uiState.snapshot?.subjectMarks) {
         uiState.snapshot?.subjectMarks.orEmpty().map { it.subjectName }.distinct().sorted()
     }
 
+    fun runLocalRecognition(file: File) {
+        scope.launch {
+            isParsing = true
+            parsingLocal = true
+            errorMessage = null
+            statusMessage = null
+            localProgress = LocalOcrProgress("Подготовка локальной нейросети…", -1f)
+            viewModel.parseSchedulePhotoLocally(
+                photoFile = file,
+                className = className,
+                fallbackDateIso = targetDateIso,
+                onProgress = { prog ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        localProgress = prog
+                    }
+                },
+            ).onSuccess { parsed ->
+                localModelsReady = LocalScheduleOcrEngine.isProfileReady(context, activeLocalProfile)
+                targetDateIso = parsed.dateIso
+                lessons.clear()
+                lessons.addAll(parsed.lessons)
+                val d = DateUtils.parseIsoDate(parsed.dateIso)
+                statusMessage = "Локально найдено ${parsed.lessons.size} ур." +
+                    if (d != null) " на ${DateUtils.shortDay(d)}" else ""
+            }.onFailure { err ->
+                statusMessage = null
+                errorMessage = err.localizedMessage ?: "Не удалось распознать локально"
+            }
+            localProgress = null
+            parsingLocal = false
+            isParsing = false
+        }
+    }
+
     fun runAiRecognition(file: File) {
         scope.launch {
             isParsing = true
+            parsingLocal = false
             errorMessage = null
             statusMessage = "ИИ ищет столбец $className на фото..."
             viewModel.parseSchedulePhotoWithAi(file, className, targetDateIso)
@@ -143,7 +194,7 @@ fun PhotoScheduleSheet(
                     lessons.clear()
                     lessons.addAll(parsed.lessons)
                     val d = DateUtils.parseIsoDate(parsed.dateIso)
-                    statusMessage = "Найдено ${parsed.lessons.size} ур." +
+                    statusMessage = "ИИ нашёл ${parsed.lessons.size} ур." +
                         if (d != null) " на ${DateUtils.shortDay(d)}" else ""
                 }
                 .onFailure { err ->
@@ -163,7 +214,9 @@ fun PhotoScheduleSheet(
                     .onSuccess { file ->
                         photoPath = file.absolutePath
                         statusMessage = "Фото загружено"
-                        if (uiState.settings.aiApiKey.isNotBlank()) {
+                        if (preferLocal) {
+                            runLocalRecognition(file)
+                        } else if (isAiConfigured) {
                             runAiRecognition(file)
                         }
                     }
@@ -293,14 +346,40 @@ fun PhotoScheduleSheet(
                     ) {
                         OutlinedButton(
                             onClick = { photoPicker.launch("image/*") },
+                            enabled = !isParsing,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.85f),
                         ) {
-                            Icon(Icons.Rounded.Image, null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Другое", fontSize = 13.sp)
+                            Icon(Icons.Rounded.Image, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Другое", fontSize = 12.sp, maxLines = 1)
                         }
                         Button(
+                            onClick = { runLocalRecognition(pFile) },
+                            enabled = !isParsing,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Palette.MarkFive),
+                            modifier = Modifier.weight(1.25f),
+                        ) {
+                            if (isParsing && parsingLocal) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White,
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Memory, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isParsing && parsingLocal) "Читаем…" else "Локально",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
+                        OutlinedButton(
                             onClick = {
                                 if (!isAiConfigured) {
                                     onDismiss()
@@ -311,20 +390,38 @@ fun PhotoScheduleSheet(
                             },
                             enabled = !isParsing,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Palette.AccentBlue),
-                            modifier = Modifier.weight(1.3f),
+                            modifier = Modifier.weight(0.95f),
                         ) {
-                            if (isParsing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White,
+                            if (isParsing && !parsingLocal) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(15.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text("ИИ", fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+
+                    localProgress?.let { prog ->
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(
+                                text = prog.stage,
+                                fontSize = 12.sp,
+                                color = Palette.AccentBlueSoft,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            if (prog.fraction >= 0f) {
+                                LinearProgressIndicator(
+                                    progress = { prog.fraction.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = Palette.MarkFive,
                                 )
                             } else {
-                                Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(17.dp))
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = Palette.MarkFive,
+                                )
                             }
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isParsing) "Читаем..." else "Распознать (ИИ)", fontSize = 13.sp)
                         }
                     }
                 } else {
@@ -352,7 +449,7 @@ fun PhotoScheduleSheet(
                     }
                 }
 
-                // Active AI model bar with 1-tap shortcut to AI Settings
+                // Active recognition mode bar with 1-tap shortcut to Settings -> AI & OCR
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -371,14 +468,21 @@ fun PhotoScheduleSheet(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = if (isAiConfigured) "${activeAiEndpoint.providerName} • $activeAiModel" else "ИИ не настроен",
+                                text = if (preferLocal) {
+                                    if (localModelsReady) "${activeLocalProfile.title} • без лимитов"
+                                    else "${activeLocalProfile.title} • скачается ${activeLocalProfile.approxSizeLabel}"
+                                } else if (isAiConfigured) {
+                                    "${activeAiEndpoint.providerName} • $activeAiModel"
+                                } else {
+                                    "Локально (${activeLocalProfile.title}) или ИИ"
+                                },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "Нажми, чтобы выбрать модель, токен или ссылку",
+                                text = "Нажми, чтобы настроить локальный OCR или облачный ИИ",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -392,7 +496,20 @@ fun PhotoScheduleSheet(
                     Text(statusMessage!!, fontSize = 12.sp, color = Palette.MarkFive, fontWeight = FontWeight.Medium)
                 }
                 if (!errorMessage.isNullOrBlank()) {
-                    Text(errorMessage!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(errorMessage!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        val retryFile = photoPath?.let { File(it) }?.takeIf { it.exists() }
+                        if (!parsingLocal && retryFile != null && !isParsing) {
+                            OutlinedButton(
+                                onClick = { runLocalRecognition(retryFile) },
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Icon(Icons.Rounded.Memory, null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Распознать локально (без лимитов)", fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
         }

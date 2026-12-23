@@ -18,6 +18,7 @@ object DateUtils {
     private val SHORT_DAY = DateTimeFormatter.ofPattern("d MMM", RU)
     private val WEEKDAY = DateTimeFormatter.ofPattern("EEEE", RU)
     private val MONTH_NAME = DateTimeFormatter.ofPattern("LLLL", RU)
+    private val SHORT_MONTH_YEAR = DateTimeFormatter.ofPattern("LLL yyyy", RU)
     private val TIME_HM = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
     private val HUMAN_DATE_TIME = DateTimeFormatter.ofPattern("dd MMM 'в' HH:mm", RU)
 
@@ -66,6 +67,13 @@ object DateUtils {
 
     fun monthTitle(date: LocalDate): String =
         date.format(MONTH_NAME).replaceFirstChar { it.uppercaseChar() }
+
+    fun monthTitleAdaptive(date: LocalDate, referenceYear: Int = today().year): String =
+        if (date.year != referenceYear) {
+            date.format(SHORT_MONTH_YEAR).replaceFirstChar { it.uppercaseChar() }
+        } else {
+            monthTitle(date)
+        }
 
     fun timeFromIso(raw: String?): String =
         parseDateTime(raw)?.format(TIME_HM) ?: raw?.substringAfter('T', "")?.take(5).orEmpty()

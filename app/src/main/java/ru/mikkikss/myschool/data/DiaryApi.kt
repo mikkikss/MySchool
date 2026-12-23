@@ -177,6 +177,16 @@ interface RegionalPortalApi {
         @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
     ): JsonElement
 
+    @GET("api/family/mobile/v1/periods_schedules")
+    suspend fun getPeriodsSchedules(
+        @Header("auth-token") token: String,
+        @Query("student_id") studentId: Long,
+        @Query("from") fromDate: String,
+        @Query("to") toDate: String,
+        @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
+        @Header("Client-Type") clientType: String = CLIENT_TYPE_MOBILE,
+    ): JsonElement
+
     @GET("api/family/mobile/v1/school_info")
     suspend fun getSchoolInfo(
         @Header("auth-token") token: String,

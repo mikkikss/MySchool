@@ -19,6 +19,9 @@ import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.DiaryRepository
 import ru.mikkikss.myschool.data.HomeworkItem
 import ru.mikkikss.myschool.data.LessonDetails
+import ru.mikkikss.myschool.data.LocalOcrProfile
+import ru.mikkikss.myschool.data.LocalOcrProgress
+import ru.mikkikss.myschool.data.LocalScheduleOcrEngine
 import ru.mikkikss.myschool.data.LocalStore
 import ru.mikkikss.myschool.data.MarkDetails
 import ru.mikkikss.myschool.data.ParsedScheduleResult
@@ -498,6 +501,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             apiKey = s.aiApiKey,
             customBaseUrl = s.aiBaseUrl,
             customModel = s.aiModel,
+        )
+    }
+
+    suspend fun parseSchedulePhotoLocally(
+        photoFile: File,
+        className: String,
+        fallbackDateIso: String,
+        onProgress: (LocalOcrProgress) -> Unit = {},
+    ): Result<ParsedScheduleResult> {
+        val knownSubjects = _uiState.value.snapshot?.subjectMarks.orEmpty().map { it.subjectName }
+        val profile = LocalOcrProfile.fromId(_uiState.value.settings.localOcrProfileId)
+        return LocalScheduleOcrEngine.parseFromPhoto(
+            context = getApplication(),
+            photoFile = photoFile,
+            className = className,
+            fallbackDateIso = fallbackDateIso,
+            profile = profile,
+            extraDiarySubjects = knownSubjects,
+            onProgress = onProgress,
         )
     }
 

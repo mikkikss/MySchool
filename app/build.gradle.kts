@@ -12,11 +12,15 @@ android {
         applicationId = "ru.mikkikss.myschool"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.5.2"
+        versionCode = 13
+        versionName = "2.6.0"
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
     }
 
@@ -68,6 +72,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -75,7 +82,7 @@ android {
 }
 
 base {
-    archivesName.set("MySchool-2.5.2")
+    archivesName.set("MySchool-2.6.0")
 }
 
 dependencies {
@@ -98,6 +105,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.gson)
     implementation(libs.coil.compose)
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
 }

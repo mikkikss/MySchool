@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -135,6 +137,21 @@ fun ScheduleScreen(
     val selectedDayOfWeekIdx = remember(dayPagerState.currentPage) {
         Math.floorMod(dayPagerState.currentPage - DAY_PAGER_CENTER, 7)
     }
+    val holidayDates = remember(uiState.snapshot?.holidayDates, uiState.weekEventsMap) {
+        buildMap {
+            putAll(uiState.snapshot?.holidayDates.orEmpty())
+            uiState.weekEventsMap.values.flatten().forEach { ev ->
+                val src = ev.source.orEmpty().uppercase()
+                val tLow = (ev.title ?: ev.subjectName ?: "").lowercase()
+                if (src.contains("HOLIDAY") || src.contains("VACATION") ||
+                    (ev.isAllDay == true && (tLow.contains("каникул") || tLow.contains("праздн")))
+                ) {
+                    val dIso = ev.startAt.take(10)
+                    if (dIso.length == 10) putIfAbsent(dIso, ev.title?.takeIf { it.isNotBlank() } ?: "Каникулы")
+                }
+            }
+        }
+    }
 
     // Sync top week strip smoothly when user swipes or jumps days
     LaunchedEffect(dayPagerState.currentPage) {
@@ -175,6 +192,8 @@ fun ScheduleScreen(
                     val targetDayPage = DAY_PAGER_CENTER + (page - WEEK_PAGER_CENTER) * 7 + i
                     val isSelected = dayPagerState.currentPage == targetDayPage
                     val isSunday = d.dayOfWeek == DayOfWeek.SUNDAY
+                    val isVacationOrHoliday = holidayDates.containsKey(dIso)
+                    val isRedDay = isSunday || isVacationOrHoliday
                     val hasPhotoSched = uiState.customSchedules.containsKey(dIso)
 
                     val circleBg by animateColorAsState(
@@ -214,7 +233,7 @@ fun ScheduleScreen(
                                 fontWeight = if (isSelected || d == today) FontWeight.Bold else FontWeight.Medium,
                                 color = when {
                                     isSelected -> Color.White
-                                    isSunday -> Palette.MarkTwo
+                                    isRedDay -> Palette.MarkTwo
                                     d == today -> Palette.AccentBlueSoft
                                     else -> MaterialTheme.colorScheme.onSurface
                                 },
@@ -250,7 +269,7 @@ fun ScheduleScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Text(
-                        text = DateUtils.monthTitle(selectedDate),
+                        text = DateUtils.monthTitleAdaptive(selectedDate, today.year),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -416,6 +435,7 @@ fun ScheduleScreen(
             DaySchedulePage(
                 date = pageDate,
                 isToday = pageDate == today,
+                holidayTitle = holidayDates[pageDateIso],
                 weekEventsLoaded = weekEvents != null,
                 dayEvents = dayEvents,
                 daySnapshotMarks = daySnapshotMarks,
@@ -524,6 +544,7 @@ fun ScheduleScreen(
 private fun DaySchedulePage(
     date: LocalDate,
     isToday: Boolean,
+    holidayTitle: String?,
     weekEventsLoaded: Boolean,
     dayEvents: List<ScheduleEvent>,
     daySnapshotMarks: List<Triple<Long, String, EventMark>>,
@@ -568,6 +589,35 @@ private fun DaySchedulePage(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (!holidayTitle.isNullOrBlank()) {
+            item(key = "holiday_banner_$date") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Palette.MarkTwo.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Palette.MarkTwo.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Palette.MarkTwo),
+                        )
+                        Text(
+                            text = holidayTitle,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Palette.MarkTwo,
+                        )
+                    }
+                }
+            }
+        }
         if (customSchedule != null) {
             item(key = "custom_banner_${customSchedule.dateIso}") {
                 Surface(
@@ -877,6 +927,12 @@ private fun CustomLessonCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
+                val controlTags = matchedDiaryEvent?.controlWorkLabels.orEmpty()
+                if (controlTags.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    ControlWorkBadgesRow(controlTags)
+                }
+
                 val descs = matchedDiaryEvent?.homework?.descriptions?.filter { it.isNotBlank() }.orEmpty()
                 if (descs.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
@@ -996,6 +1052,12 @@ private fun LessonCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
+                val controlTags = event.controlWorkLabels
+                if (controlTags.isNotEmpty()) {
+                    Spacer(Modifier.height(7.dp))
+                    ControlWorkBadgesRow(controlTags)
+                }
+
                 if (event.isLesson) {
                     val descs = event.homework?.descriptions?.filter { it.isNotBlank() }.orEmpty()
                     val matCount = (event.homework?.materials?.let { it.countExecute + it.countLearn } ?: 0) +
@@ -1037,6 +1099,33 @@ private fun LessonCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ControlWorkBadgesRow(labels: List<String>) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        labels.forEach { label ->
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
         }
     }

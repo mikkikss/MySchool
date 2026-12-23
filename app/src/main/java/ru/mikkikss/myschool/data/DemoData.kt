@@ -60,6 +60,7 @@ object DemoData {
                         finishAt = "${ds}T08:40:00",
                         roomNumber = "327,331",
                         source = "PLAN",
+                        controlFormName = if (d == today || d == tomorrow) "Контрольная работа" else null,
                         homework = EventHomeworkSummary(
                             descriptions = listOf("Повторить лексику Unit 4, упр. 3 стр. 62")
                         ),
@@ -364,6 +365,18 @@ object DemoData {
             SchoolVisitDay(DateUtils.formatIso(today.minusDays(1)), "08:02", "14:10", "6 ч 08 мин"),
         )
 
+        val demoHolidays = buildMap {
+            val acadStart = if (today.monthValue >= 9) today.year else today.year - 1
+            var d = LocalDate.of(acadStart, 12, 31)
+            val end = LocalDate.of(acadStart + 1, 1, 10)
+            while (!d.isAfter(end)) {
+                put(DateUtils.formatIso(d), "Зимние каникулы")
+                d = d.plusDays(1)
+            }
+            put(DateUtils.formatIso(LocalDate.of(acadStart + 1, 2, 23)), "День защитника Отечества")
+            put(DateUtils.formatIso(LocalDate.of(acadStart + 1, 3, 8)), "Международный женский день")
+        }
+
         return AppSnapshot(
             regionId = region.id,
             syncedAtMs = System.currentTimeMillis(),
@@ -380,6 +393,7 @@ object DemoData {
             rankHistory = rankHistory,
             notifications = notifications,
             visits = visits,
+            holidayDates = demoHolidays,
             schoolDetails = schoolDetails,
         )
     }

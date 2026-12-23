@@ -11,6 +11,8 @@ import ru.mikkikss.myschool.data.DateMark
 import ru.mikkikss.myschool.data.EventMark
 import ru.mikkikss.myschool.data.GradeCalculator
 import ru.mikkikss.myschool.data.GradeCalculator.WeightedGrade
+import ru.mikkikss.myschool.data.LocalOcrProfile
+import ru.mikkikss.myschool.data.LocalScheduleOcrEngine
 import ru.mikkikss.myschool.data.MarkDetails
 import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.RankMember
@@ -327,5 +329,47 @@ class GradeCalculatorTest {
 
         val byLesson = listOf(regular, retroactive, updatedLater).sortedByDescending { it.lessonDate }
         assertEquals(listOf(2L, 3L, 1L), byLesson.map { it.id })
+    }
+
+    @Test
+    fun localOcrCleanupAndControlWorkLabelsWork() {
+        assertEquals("УК ИГ", LocalScheduleOcrEngine.cleanOcrSubject("YKHT"))
+        assertEquals("Физкультура", LocalScheduleOcrEngine.cleanOcrSubject("\u03A6mpa", isMaroonCell = true))
+        assertEquals("Литература", LocalScheduleOcrEngine.cleanOcrSubject("Lurep"))
+        assertEquals("Английский язык", LocalScheduleOcrEngine.cleanOcrSubject("Hn."))
+        assertEquals("Ин.яз / Информатика", LocalScheduleOcrEngine.cleanOcrSubject("Hn/Hnф"))
+        assertEquals("Химия", LocalScheduleOcrEngine.cleanOcrSubject("Xмя"))
+        assertEquals("Труд", LocalScheduleOcrEngine.cleanOcrSubject("Tpyx"))
+        assertEquals("Биология", LocalScheduleOcrEngine.cleanOcrSubject("Бшалог"))
+        assertEquals("Родной язык", LocalScheduleOcrEngine.cleanOcrSubject("Poд.m"))
+        assertEquals("Пробный ОГЭ математика", LocalScheduleOcrEngine.cleanOcrSubject("Пробй ОГЭ математика"))
+
+        assertEquals("327,331", LocalScheduleOcrEngine.cleanOcrRoom("327331"))
+        assertEquals("Спортзал", LocalScheduleOcrEngine.cleanOcrRoom("C"))
+        assertEquals("", LocalScheduleOcrEngine.cleanOcrRoom("x"))
+        assertEquals("", LocalScheduleOcrEngine.cleanOcrRoom("ОРЫ О"))
+        assertEquals("247,248,биб,331", LocalScheduleOcrEngine.cleanOcrRoom("247,248,6m6,331"))
+
+        assertEquals("08:50" to "09:30", LocalScheduleOcrEngine.parseOcrTimeRange("0S 50-09.30"))
+        assertEquals("07:55" to "08:10", LocalScheduleOcrEngine.parseOcrTimeRange("0 07.5508.10"))
+
+        val evWithControl = Gson().fromJson(
+            """{"id":1,"subject_name":"Английский","control":{"name":"Контрольная работа"}}""",
+            ScheduleEvent::class.java,
+        )
+        assertEquals(listOf("Контрольная работа"), evWithControl.controlWorkLabels)
+
+        val evWithMarkControl = ScheduleEvent(
+            id = 2,
+            subjectName = "Алгебра",
+            marks = listOf(EventMark(id = 10, value = "5", controlFormName = "Самостоятельная работа")),
+        )
+        assertEquals(listOf("Самостоятельная работа"), evWithMarkControl.controlWorkLabels)
+
+        assertEquals(4, LocalOcrProfile.entries.size)
+        assertEquals(LocalOcrProfile.LITE, LocalOcrProfile.fromId("lite"))
+        assertEquals(LocalOcrProfile.BALANCED, LocalOcrProfile.fromId("unknown"))
+        assertEquals(LocalOcrProfile.ULTRA, LocalOcrProfile.fromId("ultra"))
+        assertTrue(LocalOcrProfile.entries.all { it.detUrls.size >= 2 && it.recUrls.size >= 2 })
     }
 }

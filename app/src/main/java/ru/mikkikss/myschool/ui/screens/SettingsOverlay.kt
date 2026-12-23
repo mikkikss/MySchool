@@ -37,8 +37,10 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
@@ -55,6 +57,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.OutlinedButton
@@ -87,11 +90,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import ru.mikkikss.myschool.BuildConfig
 import ru.mikkikss.myschool.R
 import ru.mikkikss.myschool.data.AiModelInfo
 import ru.mikkikss.myschool.data.AiModelTestResult
+import ru.mikkikss.myschool.data.LocalOcrProfile
+import ru.mikkikss.myschool.data.LocalOcrProgress
+import ru.mikkikss.myschool.data.LocalScheduleOcrEngine
 import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.ThemeMode
 import ru.mikkikss.myschool.ui.MainUiState
@@ -197,9 +204,12 @@ fun SettingsOverlay(
                             SettingsCategoryCard(Icons.Rounded.Settings, "Общие", "Расписание, перемены, порог округления") {
                                 page = SettingsPage.GENERAL
                             }
-                            val aiSummary = remember(settings.aiApiKey, settings.aiBaseUrl, settings.aiModel) {
-                                if (settings.aiApiKey.isBlank() && settings.aiBaseUrl.isBlank()) {
-                                    "Токен, ссылка API, список и тест моделей"
+                            val aiSummary = remember(settings.preferLocalPhotoOcr, settings.localOcrProfileId, settings.aiApiKey, settings.aiBaseUrl, settings.aiModel) {
+                                if (settings.preferLocalPhotoOcr) {
+                                    val prof = LocalOcrProfile.fromId(settings.localOcrProfileId)
+                                    "Локально • ${prof.title}"
+                                } else if (settings.aiApiKey.isBlank() && settings.aiBaseUrl.isBlank()) {
+                                    "Локальный OCR, токен, ссылка API и модели"
                                 } else {
                                     val ep = PhotoScheduleParser.resolveEndpoint(settings.aiApiKey, settings.aiBaseUrl)
                                     val m = settings.aiModel.ifBlank { ep.defaultModel }
@@ -553,6 +563,249 @@ private fun AiSettingsPageContent(
             val res = PhotoScheduleParser.testModel(apiKey, baseUrl, modelId)
             testResults[modelId] = res
             testingModels.remove(modelId)
+        }
+    }
+
+    // Local On-Device OCR (PP-OCRv5 ONNX) Card — 4 device tiers, zero limits, works offline!
+    val activeProfile = remember(settings.localOcrProfileId) { LocalOcrProfile.fromId(settings.localOcrProfileId) }
+    val recommendedProfile = remember { LocalScheduleOcrEngine.recommendedProfileForDevice(context) }
+    val deviceRamGb = remember { LocalScheduleOcrEngine.deviceRamGb(context) }
+
+    var refreshTick by remember { mutableStateOf(0) }
+    val activeReady = remember(activeProfile, refreshTick) { LocalScheduleOcrEngine.isProfileReady(context, activeProfile) }
+    val totalCachedMb = remember(refreshTick) { LocalScheduleOcrEngine.installedTotalSizeMb(context) }
+    var localDownloading by remember { mutableStateOf(false) }
+    var localProg by remember { mutableStateOf<LocalOcrProgress?>(null) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, Palette.MarkFive.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.Memory, null, tint = Palette.MarkFive, modifier = Modifier.size(20.dp))
+                    Text("Локальный OCR (без лимитов)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (activeReady) Palette.MarkFive.copy(alpha = 0.16f) else Palette.AccentBlue.copy(alpha = 0.16f),
+                ) {
+                    Text(
+                        text = if (totalCachedMb >= 0.5) String.format(java.util.Locale.US, "Кэш %.1f МБ", totalCachedMb) else "Не скачано",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (activeReady) Palette.MarkFive else Palette.AccentBlueSoft,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Text(
+                text = String.format(
+                    java.util.Locale.US,
+                    "Читает фото таблиц Excel прямо на телефоне без ключей, VPN и лимитов Gemini. ОЗУ устройства: ~%.1f ГБ — для тебя оптимальна «%s».",
+                    deviceRamGb,
+                    recommendedProfile.title,
+                ),
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Использовать локально по умолчанию", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "Автоматически запускать при выборе фото",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.preferLocalPhotoOcr,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(preferLocalPhotoOcr = v) } },
+                )
+            }
+
+            // 4 selectable device-tier OCR models
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                LocalOcrProfile.entries.forEach { prof ->
+                    val isSelected = prof == activeProfile
+                    val isProfReady = remember(prof, refreshTick) { LocalScheduleOcrEngine.isProfileReady(context, prof) }
+                    val isDeviceRec = prof == recommendedProfile
+                    val badgeColor = when (prof) {
+                        LocalOcrProfile.LITE -> Color(0xFF28B8A5)
+                        LocalOcrProfile.BALANCED -> Palette.MarkFive
+                        LocalOcrProfile.CYRILLIC_HD -> Palette.AccentBlueSoft
+                        LocalOcrProfile.ULTRA -> Palette.HomeworkOrange
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !localDownloading) {
+                                viewModel.updateSettings { it.copy(localOcrProfileId = prof.id) }
+                                localError = null
+                            },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) Palette.MarkFive.copy(alpha = 0.12f)
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = if (isSelected) BorderStroke(1.2.dp, Palette.MarkFive.copy(alpha = 0.6f)) else null,
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = prof.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (isProfReady) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = "Скачано",
+                                            tint = Palette.MarkFive,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                    Surface(shape = RoundedCornerShape(7.dp), color = badgeColor.copy(alpha = 0.16f)) {
+                                        Text(
+                                            text = prof.badge,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = prof.description,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (isProfReady) "Скачано • готово оффлайн" else "Размер: ${prof.approxSizeLabel}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isProfReady) Palette.MarkFive else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (isDeviceRec) {
+                                    Text(
+                                        text = "• оптимально для твоего телефона",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Palette.AccentBlueSoft,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            localProg?.let { p ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(p.stage, fontSize = 12.sp, color = Palette.MarkFive, fontWeight = FontWeight.Medium)
+                    if (p.fraction >= 0f) {
+                        LinearProgressIndicator(
+                            progress = { p.fraction.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                            color = Palette.MarkFive,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                            color = Palette.MarkFive,
+                        )
+                    }
+                }
+            }
+
+            if (!localError.isNullOrBlank()) {
+                Text(localError!!, fontSize = 12.sp, color = Palette.MarkTwo)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            localDownloading = true
+                            localError = null
+                            localProg = LocalOcrProgress("Подключаемся к серверу моделей…", 0f)
+                            LocalScheduleOcrEngine.ensureProfileDownloaded(context, activeProfile) { pr ->
+                                scope.launch(Dispatchers.Main.immediate) { localProg = pr }
+                            }.onSuccess {
+                                refreshTick++
+                                localProg = null
+                            }.onFailure { err ->
+                                localError = err.localizedMessage ?: "Ошибка скачивания"
+                                localProg = null
+                            }
+                            localDownloading = false
+                        }
+                    },
+                    enabled = !localDownloading && !activeReady,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.MarkFive),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            localDownloading -> "Скачиваем…"
+                            activeReady -> "Выбранная модель готова"
+                            else -> "Скачать (${activeProfile.approxSizeLabel})"
+                        },
+                        fontSize = 12.sp,
+                        color = Color.White,
+                    )
+                }
+                if (totalCachedMb >= 0.5) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                LocalScheduleOcrEngine.deleteAllModels(context)
+                                refreshTick++
+                            }
+                        },
+                        enabled = !localDownloading,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Очистить кэш моделей", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
         }
     }
 

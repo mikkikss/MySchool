@@ -1,6 +1,8 @@
 package ru.mikkikss.myschool.data
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
+import java.util.Locale
 
 // --- Auth ---
 
@@ -114,6 +116,10 @@ data class ScheduleEvent(
     @SerializedName("nonattendance_reason_id") val nonattendanceReasonId: Int? = null,
     @SerializedName("is_missed_lesson") val isMissedLesson: Boolean? = null,
     @SerializedName("lesson_type") val lessonType: String? = null,
+    @SerializedName("cancelled") val cancelled: Boolean? = null,
+    @SerializedName("control") val control: JsonElement? = null,
+    @SerializedName("activities") val activities: JsonElement? = null,
+    @SerializedName("control_form_name") val controlFormName: String? = null,
     @SerializedName("homework") val homework: EventHomeworkSummary? = null,
     @SerializedName("marks") val marks: List<EventMark>? = null,
 ) {
@@ -122,6 +128,68 @@ data class ScheduleEvent(
 
     val isAbsent: Boolean
         get() = isMissedLesson == true || (absenceReasonId ?: 0) > 0 || (nonattendanceReasonId ?: 0) > 0
+
+    val controlWorkLabels: List<String>
+        get() {
+            val out = linkedSetOf<String>()
+            fun collectControlElement(el: JsonElement?, requireKeyword: Boolean) {
+                if (el == null || el.isJsonNull) return
+                when {
+                    el.isJsonPrimitive -> {
+                        val s = el.asString.trim()
+                        if (s.isNotBlank() && (!requireKeyword || isControlKeyword(s))) out += s
+                    }
+                    el.isJsonArray -> el.asJsonArray.forEach { collectControlElement(it, requireKeyword) }
+                    el.isJsonObject -> {
+                        val o = el.asJsonObject
+                        for (k in listOf("control_form_name", "name", "title", "type_name", "label", "description")) {
+                            val v = o.get(k)?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                            if (!v.isNullOrBlank() && (!requireKeyword || isControlKeyword(v))) {
+                                out += v
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            collectControlElement(control, requireKeyword = false)
+            collectControlElement(activities, requireKeyword = true)
+            controlFormName?.trim()?.takeIf { it.isNotBlank() && isControlKeyword(it) }?.let { out += it }
+            marks.orEmpty().forEach { m ->
+                val f = m.controlFormName?.trim().orEmpty()
+                if (f.isNotBlank() && (m.isExam || isControlKeyword(f))) {
+                    out += f
+                }
+            }
+            return out.toList()
+        }
+
+    companion object {
+        private val CONTROL_KEYWORDS = listOf(
+            "контрольн",
+            "самостоятельн",
+            "проверочн",
+            "диагностич",
+            "диктант",
+            "сочинен",
+            "изложен",
+            "зачёт",
+            "зачет",
+            "экзамен",
+            "впр",
+            "огэ",
+            "егэ",
+            "административн",
+            "итогов",
+            "рубежн",
+            "тестирован",
+        )
+
+        internal fun isControlKeyword(text: String): Boolean {
+            val l = text.lowercase(Locale.ROOT)
+            return CONTROL_KEYWORDS.any { l.contains(it) }
+        }
+    }
 }
 
 data class EventHomeworkSummary(
@@ -593,6 +661,7 @@ data class AppSnapshot(
     val visits: List<SchoolVisitDay> = emptyList(),
     val attendance: List<AttendanceRecord> = emptyList(),
     val buffetMenu: List<BuffetItem> = emptyList(),
+    val holidayDates: Map<String, String> = emptyMap(),
     val schoolDetails: SchoolDetails? = null,
     val classmates: List<ClassmateEntry> = emptyList(),
     val avatars: List<AvatarItem> = emptyList(),

@@ -24,6 +24,8 @@ data class AppSettings(
     val aiModel: String = "",
     val useCustomScheduleByDefault: Boolean = true,
     val marksDateSortByPlaced: Boolean = true,
+    val preferLocalPhotoOcr: Boolean = true,
+    val localOcrProfileId: String = LocalOcrProfile.BALANCED.id,
 )
 
 data class AuthSession(
@@ -126,6 +128,8 @@ class LocalStore(context: Context) {
             aiModel = settingsPrefs.getString("ai_model", "") ?: "",
             useCustomScheduleByDefault = settingsPrefs.getBoolean("use_custom_schedule_default", true),
             marksDateSortByPlaced = settingsPrefs.getBoolean("marks_date_sort_by_placed", true),
+            preferLocalPhotoOcr = settingsPrefs.getBoolean("prefer_local_photo_ocr", true),
+            localOcrProfileId = settingsPrefs.getString("local_ocr_profile", LocalOcrProfile.BALANCED.id) ?: LocalOcrProfile.BALANCED.id,
         )
     }
 
@@ -146,6 +150,8 @@ class LocalStore(context: Context) {
             putString("ai_model", s.aiModel.trim())
             putBoolean("use_custom_schedule_default", s.useCustomScheduleByDefault)
             putBoolean("marks_date_sort_by_placed", s.marksDateSortByPlaced)
+            putBoolean("prefer_local_photo_ocr", s.preferLocalPhotoOcr)
+            putString("local_ocr_profile", s.localOcrProfileId)
         }
     }
 

@@ -211,8 +211,27 @@ class DiaryRepository(
                     }.onFailure { Log.d(TAG, "buffet skipped: ${it.message}") }.getOrDefault(emptyList())
                 }
 
+                val periodsSchedJob = async {
+                    runCatching {
+                        val acadStartYear = if (today.monthValue >= 9) today.year else today.year - 1
+                        parseHolidayDates(
+                            api.getPeriodsSchedules(
+                                token = session.token,
+                                studentId = child.studentId,
+                                fromDate = "$acadStartYear-09-01",
+                                toDate = "${acadStartYear + 1}-08-31",
+                            )
+                        )
+                    }.onFailure { Log.d(TAG, "periodsSchedules skipped: ${it.message}") }.getOrDefault(emptyMap())
+                }
+
                 val weekEvents = eventsJob.await()
                 val classRank = classRankJob.await()
+                val subjectMarksList = subjectMarksJob.await()
+                val mergedHolidays = buildMap {
+                    putAll(inferHolidaysFromPeriods(subjectMarksList, today))
+                    putAll(periodsSchedJob.await())
+                }
                 weekCache[DateUtils.formatIso(monday)] = weekEvents
                 if (classRank.isNotEmpty()) {
                     quarterRankingCache[todayStr] = classRank
@@ -224,7 +243,7 @@ class DiaryRepository(
                     profile = profile,
                     weekEvents = weekEvents,
                     marksByDate = marksDateJob.await(),
-                    subjectMarks = subjectMarksJob.await(),
+                    subjectMarks = subjectMarksList,
                     homeworks = homeworksJob.await(),
                     classRanking = classRank,
                     subjectRanking = subjectRankJob.await(),
@@ -233,6 +252,7 @@ class DiaryRepository(
                     visits = visitsJob.await(),
                     attendance = attendanceJob.await(),
                     buffetMenu = buffetJob.await(),
+                    holidayDates = mergedHolidays,
                     schoolDetails = schoolInfoJob.await(),
                     classmates = classmatesJob.await(),
                     avatars = avatarsJob.await(),
@@ -643,6 +663,90 @@ class DiaryRepository(
             }
         }
         return out.take(40)
+    }
+
+    internal fun parseHolidayDates(root: JsonElement?): Map<String, String> {
+        val arr = extractArray(root, "payload", "items", "periods", "holidays", "response") ?: return emptyMap()
+        val out = linkedMapOf<String, String>()
+        for (el in arr) {
+            if (!el.isJsonObject) continue
+            val o = el.asJsonObject
+            val type = o.str("type", "day_type", "kind", "status").lowercase(java.util.Locale.ROOT)
+            val title = o.str("title", "name", "description")
+            val titleLow = title.lowercase(java.util.Locale.ROOT)
+            val isNonStudy = type in setOf("holiday", "vacation", "vacations", "weekend", "day_off", "non_working", "holidays") ||
+                type.contains("holid") || type.contains("vacat") || type.contains("каникул") || type.contains("праздн") ||
+                titleLow.contains("каникул") || titleLow.contains("праздн") || titleLow.contains("выходн")
+            if (!isNonStudy) continue
+            val label = title.ifBlank { if (type.contains("vacat") || titleLow.contains("каникул")) "Каникулы" else "Праздничный день" }
+
+            val singleDate = DateUtils.parseIsoDate(o.str("date"))
+            val startDate = DateUtils.parseIsoDate(o.str("start", "start_iso", "begin_date", "from"))
+            val endDate = DateUtils.parseIsoDate(o.str("end", "end_iso", "end_date", "to"))
+            if (startDate != null && endDate != null && !endDate.isBefore(startDate)) {
+                var d: LocalDate = startDate
+                var guard = 0
+                while (!d.isAfter(endDate) && guard++ < 95) {
+                    out[DateUtils.formatIso(d)] = label
+                    d = d.plusDays(1)
+                }
+            } else if (singleDate != null) {
+                out[DateUtils.formatIso(singleDate)] = label
+            }
+        }
+        return out
+    }
+
+    internal fun inferHolidaysFromPeriods(subjects: List<SubjectMarks>, today: LocalDate): Map<String, String> {
+        val out = linkedMapOf<String, String>()
+        val periods = linkedMapOf<String, Pair<LocalDate, LocalDate>>()
+        subjects.forEach { s ->
+            s.periods?.forEach { p ->
+                val title = p.title.trim()
+                val st = DateUtils.parseIsoDate(p.startIso)
+                val en = DateUtils.parseIsoDate(p.endIso)
+                if (title.isNotBlank() && st != null && en != null && !periods.containsKey(title)) {
+                    periods[title] = st to en
+                }
+            }
+        }
+        val ordered = periods.values.sortedBy { it.first }
+        // Every gap between consecutive academic periods is school vacation!
+        for (i in 0 until ordered.size - 1) {
+            val gapStart = ordered[i].second.plusDays(1)
+            val gapEnd = ordered[i + 1].first.minusDays(1)
+            val days = java.time.temporal.ChronoUnit.DAYS.between(gapStart, gapEnd) + 1
+            if (days in 1..25) {
+                var d = gapStart
+                while (!d.isAfter(gapEnd)) {
+                    out[DateUtils.formatIso(d)] = "Каникулы"
+                    d = d.plusDays(1)
+                }
+            }
+        }
+        // If current known periods end in late December (before Q3 is published by server),
+        // mark winter break (Dec 31 .. Jan 10) automatically
+        val lastEnd = ordered.lastOrNull()?.second
+        val acadStartYear = if (today.monthValue >= 9) today.year else today.year - 1
+        val nextYear = acadStartYear + 1
+        if (lastEnd != null && lastEnd.year == acadStartYear && lastEnd.monthValue == 12 && lastEnd.dayOfMonth in 23..31) {
+            var d = lastEnd.plusDays(1)
+            val winterEnd = LocalDate.of(nextYear, 1, 10)
+            while (!d.isAfter(winterEnd)) {
+                out[DateUtils.formatIso(d)] = "Зимние каникулы"
+                d = d.plusDays(1)
+            }
+        }
+        // Official Russian school holidays during the academic year
+        for (day in 1..8) {
+            out.putIfAbsent(DateUtils.formatIso(LocalDate.of(nextYear, 1, day)), "Новогодние каникулы")
+        }
+        out.putIfAbsent(DateUtils.formatIso(LocalDate.of(acadStartYear, 11, 4)), "День народного единства")
+        out.putIfAbsent(DateUtils.formatIso(LocalDate.of(nextYear, 2, 23)), "День защитника Отечества")
+        out.putIfAbsent(DateUtils.formatIso(LocalDate.of(nextYear, 3, 8)), "Международный женский день")
+        out.putIfAbsent(DateUtils.formatIso(LocalDate.of(nextYear, 5, 1)), "Праздник Весны и Труда")
+        out.putIfAbsent(DateUtils.formatIso(LocalDate.of(nextYear, 5, 9)), "День Победы")
+        return out
     }
 
     companion object {
