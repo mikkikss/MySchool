@@ -25,6 +25,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 data class LocalOcrProgress(
     val stage: String,
@@ -589,7 +590,7 @@ object LocalScheduleOcrEngine {
         if (cw < 2 || ch < 2) return "" to 0f
 
         val targetH = 48
-        val targetW = ((cw * (targetH.toFloat() / ch.toFloat())).roundToInt()).coerceIn(12, 640)
+        val targetW = ((cw * (targetH.toFloat() / ch.toFloat())).roundToInt()).coerceIn(12, 1280)
         val crop = Bitmap.createBitmap(bitmap, cx1, cy1, cw, ch)
         val resized = Bitmap.createScaledBitmap(crop, targetW, targetH, true)
         if (crop !== bitmap) crop.recycle()
@@ -705,9 +706,15 @@ object LocalScheduleOcrEngine {
             for (b in band.sortedBy { it.x1 }) {
                 val (txt, conf) = recCrop(bitmap, b.x1, b.y1, b.x2, b.y2)
                 if (conf < 0.35f || txt.isBlank()) continue
-                val norm = cyrNormalize(txt.trim().uppercase(Locale.ROOT)).replace(" ", "")
+                var norm = cyrNormalize(txt.trim().uppercase(Locale.ROOT)).replace(" ", "")
+                // Recover '11А'/'11Б' misread as 'НА'/'Н5' when sitting next to 10/11 columns
+                if (norm in setOf("НА", "НБ", "НВ", "Н5") &&
+                    recognized.any { it.text.startsWith("10") || it.text.startsWith("11") }
+                ) {
+                    norm = "11" + if (norm[1] == '5') 'Б' else norm[1]
+                }
                 if (norm.length <= 4 && headerRegex.matches(norm)) {
-                    recognized += OcrTextBox(b.x1, b.y1, b.x2, b.y2, txt.trim(), conf)
+                    recognized += OcrTextBox(b.x1, b.y1, b.x2, b.y2, norm, conf)
                 }
             }
             if (recognized.size >= 4) {
@@ -763,7 +770,7 @@ object LocalScheduleOcrEngine {
             if (conf < 0.35f) continue
             val parsed = parseOcrTimeRange(txt)
             if (parsed != null) {
-                rawTimeBoxes += QuadTimeRow(tb.y1, tb.y2, parsed.first, parsed.second, tb.x2)
+                rawTimeBoxes += QuadTimeRow(tb.y1, tb.y2, parsed.first, parsed.second, tb.x2, tb.width)
             }
         }
         if (rawTimeBoxes.isEmpty()) return null
@@ -783,10 +790,16 @@ object LocalScheduleOcrEngine {
         val rowPitch = if (pitches.isNotEmpty()) pitches[pitches.size / 2] else (cleanTimeRows.first().y2 - cleanTimeRows.first().y1).toFloat().coerceAtLeast(10f)
         val heights = cleanTimeRows.map { it.y2 - it.y1 }.sorted()
         val rowH = if (heights.isNotEmpty()) heights[heights.size / 2] else rowPitch.roundToInt()
-        val timeRights = cleanTimeRows.map { it.x2 }.sorted()
-        val timeColRight = if (timeRights.isNotEmpty()) timeRights[timeRights.size / 2] else (targetCol.cx - 0.30f * colW).roundToInt()
+        // Exclude wide fused "time+subject" boxes so colLeft never shifts right into 9A's subject text
+        val pureTimeRights = cleanTimeRows.filter { it.width < colW * 0.85f }.map { it.x2 }.sorted()
+        val fallbackRights = cleanTimeRows.map { it.x2 }.sorted()
+        val timeColRight = when {
+            pureTimeRights.isNotEmpty() -> pureTimeRights[pureTimeRights.size / 2]
+            fallbackRights.isNotEmpty() -> fallbackRights.first()
+            else -> (targetCol.cx - 0.30f * colW).roundToInt()
+        }
 
-        // Interpolate any single missing time row inside the table (gap ~ 2 * rowPitch)
+        // Interpolate 1..3 consecutive missing time rows inside the table
         val filledRows = mutableListOf<QuadTimeRow>()
         for (i in cleanTimeRows.indices) {
             val cur = cleanTimeRows[i]
@@ -794,26 +807,30 @@ object LocalScheduleOcrEngine {
             if (i + 1 < cleanTimeRows.size) {
                 val nxt = cleanTimeRows[i + 1]
                 val gap = (nxt.y1 - cur.y1).toFloat()
-                if (gap in (rowPitch * 1.65f)..(rowPitch * 2.45f)) {
-                    val midY1 = ((cur.y1 + nxt.y1) / 2f).roundToInt()
-                    val (infSt, infEn) = inferNextBellSlot(cur.end)
-                    filledRows += QuadTimeRow(midY1, midY1 + rowH, infSt, infEn, cur.x2)
+                val missing = (gap / rowPitch).roundToInt() - 1
+                if (missing in 1..3 && abs(gap / (missing + 1f) - rowPitch) <= rowPitch * 0.35f) {
+                    var prevEnd = cur.end
+                    for (k in 1..missing) {
+                        val yk = (cur.y1 + gap * (k.toFloat() / (missing + 1f))).roundToInt()
+                        val (infSt, infEn) = inferNextBellSlot(prevEnd)
+                        filledRows += QuadTimeRow(yk, yk + rowH, infSt, infEn, timeColRight, (rowPitch * 3).roundToInt())
+                        prevEnd = infEn
+                    }
                 }
             }
         }
 
-        // Check if there's an unrecognized first row right between the header bottom and filledRows[0]
-        if (filledRows.isNotEmpty()) {
-            val topGap = (filledRows.first().y1 - targetCol.y2).toFloat()
-            if (topGap >= rowPitch * 0.85f) {
-                val r0Y1 = (filledRows.first().y1 - rowPitch).roundToInt().coerceAtLeast(targetCol.y2)
-                val firstSt = filledRows.first().start
-                val (r0St, r0En) = if (firstSt >= "08:40") {
-                    "08:00" to "08:40"
-                } else {
-                    "07:55" to "08:10"
-                }
-                filledRows.add(0, QuadTimeRow(r0Y1, r0Y1 + rowH, r0St, r0En, timeColRight))
+        // Prepend any unrecognized top rows between header and filledRows[0] using center-to-center distance
+        // (immune to DBNet unclip vertical padding on header & first time box)
+        while (filledRows.isNotEmpty() && filledRows.size < 14) {
+            val f0 = filledRows.first()
+            val f0Cy = (f0.y1 + f0.y2) / 2f
+            if ((f0Cy - targetCol.cy) >= rowPitch * 1.65f) {
+                val r0Y1 = (f0.y1 - rowPitch).roundToInt().coerceAtLeast(targetCol.y2 - 2)
+                val (r0St, r0En) = inferPrevBellSlot(f0.start)
+                filledRows.add(0, QuadTimeRow(r0Y1, r0Y1 + rowH, r0St, r0En, timeColRight, (rowPitch * 3).roundToInt()))
+            } else {
+                break
             }
         }
 
@@ -827,85 +844,185 @@ object LocalScheduleOcrEngine {
         val subjRight = (targetCol.cx + 0.30f * colW).roundToInt()
         val colRight = (targetCol.cx + 0.78f * colW).roundToInt()
 
-        // 4. Recognize wide merged bands inside this parallel block (e.g. Род.яз, Пробный ОГЭ, Разговоры о важном)
+        // 4. Recognize wide merged bands inside this parallel block (e.g. Род.яз, Пробный ОГЭ, Пробный ЕГЭ, Разговоры о важном).
+        // First cluster horizontally adjacent boxes on the same Y-line that share background fill with NO vertical border,
+        // so high-res det_server splits like ["Пробный ОГЭ"] + ["328, 313, 322, ..."] re-join cleanly!
         val tableBottom = (filledRows.lastOrNull()?.y2 ?: nextHeaderY) + 4
-        val mergedBands = mutableListOf<OcrTextBox>()
-        val mergedCandBoxes = boxes.filter { b ->
-            b.width > colW * 1.15f &&
-                b.y1 >= targetCol.y2 - 3 &&
+        val blockBoxes = boxes.filter { b ->
+            b.y1 >= targetCol.y2 - 3 &&
                 b.y2 <= tableBottom &&
-                b.x1 >= (targetRow.first().x1 - colW * 0.4f) &&
-                b.x1 <= (targetCol.cx + colW * 3.5f)
+                b.x1 >= (targetRow.first().x1 - colW * 0.4f)
         }
-        for (mb in mergedCandBoxes) {
-            val (txt, conf) = recCrop(bitmap, mb.x1, mb.y1, mb.x2, mb.y2)
-            if (txt.isNotBlank() && conf > 0.38f) {
-                mergedBands += OcrTextBox(mb.x1, mb.y1, mb.x2, mb.y2, txt, conf)
+        val yLines = mutableListOf<MutableList<OcrBox>>()
+        for (b in blockBoxes.sortedWith(compareBy<OcrBox> { it.cy }.thenBy { it.x1 })) {
+            val line = yLines.firstOrNull { abs(it.first().cy - b.cy) <= rowPitch * 0.42f }
+            if (line != null) line += b else yLines += mutableListOf(b)
+        }
+
+        val mergedBands = mutableListOf<OcrTextBox>()
+        for (line in yLines) {
+            line.sortBy { it.x1 }
+            val clusters = mutableListOf(mutableListOf(line.first()))
+            for (idx in 1 until line.size) {
+                val b = line[idx]
+                val prev = clusters.last().last()
+                val gap = b.x1 - prev.x2
+                val canJoin = if (gap <= colW * 0.48f) {
+                    val vHas = hasVerticalBorderLocal(
+                        bitmap = bitmap,
+                        y1 = min(prev.y1, b.y1),
+                        y2 = max(prev.y2, b.y2),
+                        xStart = prev.x2,
+                        xEnd = b.x1,
+                    )
+                    if (!vHas) {
+                        val rgbPrev = cellMedianRgb(bitmap, prev.x1, prev.y1, prev.x2, prev.y2)
+                        val rgbCur = cellMedianRgb(bitmap, b.x1, b.y1, b.x2, b.y2)
+                        rgbDistance(rgbPrev, rgbCur) < 22f
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+                if (canJoin) {
+                    clusters.last() += b
+                } else {
+                    clusters += mutableListOf(b)
+                }
+            }
+            for (cl in clusters) {
+                val ux1 = cl.minOf { it.x1 }
+                val uy1 = cl.minOf { it.y1 }
+                val ux2 = cl.maxOf { it.x2 }
+                val uy2 = cl.maxOf { it.y2 }
+                if ((ux2 - ux1) > colW * 1.15f) {
+                    val parts = mutableListOf<String>()
+                    var confSum = 0f
+                    var confCnt = 0
+                    for (b in cl) {
+                        val (txt, conf) = recCrop(bitmap, b.x1, b.y1, b.x2, b.y2)
+                        if (txt.isNotBlank() && conf > 0.35f) {
+                            parts += txt
+                            confSum += conf
+                            confCnt++
+                        }
+                    }
+                    val fullTxt = parts.joinToString(" ").trim()
+                    if (fullTxt.isNotBlank() && confCnt > 0) {
+                        mergedBands += OcrTextBox(ux1, uy1, ux2, uy2, fullTxt, confSum / confCnt)
+                    }
+                }
             }
         }
 
         onProgress(LocalOcrProgress("Расшифровываем предметы и кабинеты…", 0.85f))
 
-        // 5. Read each lesson row for targetClass
+        // 5. Read each lesson row for targetClass first
         val extraDict = extraDiarySubjects.mapNotNull { full ->
             val t = full.trim()
             if (t.length >= 3) t.lowercase(Locale.ROOT) to t else null
         }
 
-        val lessons = mutableListOf<CustomLesson>()
-        val firstRowLooksZero = filledRows.firstOrNull()?.let { r0 ->
-            r0.start < "08:00" || mergedBands.any { mb ->
-                abs(mb.cy - (r0.y1 + r0.y2) / 2f) <= rowPitch * 0.8f &&
-                    (mb.text.lowercase(Locale.ROOT).contains("разгов") || mb.text.lowercase(Locale.ROOT).contains("важн"))
-            }
-        } == true
-        val startNum = if (firstRowLooksZero) 0 else 1
+        val rowSubjects = Array(filledRows.size) { "" }
+        val rowRooms = Array(filledRows.size) { "" }
+        val rowBgRgb = Array(filledRows.size) { FloatArray(3) }
 
         filledRows.forEachIndexed { idx, row ->
-            val lessonNum = startNum + idx
             val (sRaw, sConf) = recCrop(bitmap, colLeft, row.y1 - 1, subjRight, row.y2 + 1)
             val (rRaw, rConf) = recCrop(bitmap, subjRight, row.y1 - 1, colRight, row.y2 + 1)
             val isMaroonCell = isReddishCell(bitmap, colLeft, row.y1, subjRight, row.y2)
 
-            var room = if (rConf > 0.35f) cleanOcrRoom(rRaw) else ""
+            val room = if (rConf > 0.35f) cleanOcrRoom(rRaw) else ""
             val subjMinConf = if (room.isNotBlank()) 0.25f else 0.34f
-            var subj = if (sConf > subjMinConf) cleanOcrSubject(sRaw, isMaroonCell, extraDict) else ""
+            val subj = if (sConf > subjMinConf) cleanOcrSubject(sRaw, isMaroonCell, extraDict) else ""
 
-            val ryMid = (row.y1 + row.y2) / 2f
-            // If cell is part of a wide merged band (e.g. Разговоры о важном, Род.яз, Пробный ОГЭ),
-            // either target cell is empty OR text is a clipped piece of "РАЗГОВОРЫ О ВАЖНОМ"
-            val overlappingBand = mergedBands.firstOrNull { mb ->
-                abs(mb.cy - ryMid) <= rowPitch * 0.95f &&
-                    (mb.x1 <= colRight + colW * 2.5f)
-            }
-            val isBannerOverlap = overlappingBand != null && (
-                (subj.isBlank() && room.isBlank()) ||
-                    overlappingBand.text.lowercase(Locale.ROOT).contains("разгов") ||
-                    overlappingBand.text.lowercase(Locale.ROOT).contains("важн")
-                )
+            rowSubjects[idx] = subj
+            rowRooms[idx] = room
+            rowBgRgb[idx] = cellMedianRgb(bitmap, colLeft, row.y1, colRight, row.y2)
+        }
 
-            if (isBannerOverlap && overlappingBand != null) {
-                val (mSubj, mRoom) = parseMergedBandText(overlappingBand.text, extraDict)
-                if (mSubj.isNotBlank()) {
-                    subj = mSubj
-                    room = mRoom
-                }
-            }
+        // 6. Apply & visually expand merged parallel bands horizontally (vignette-immune vertical border check)
+        // and vertically across 1, 2, 3, 4+ spanned rows (no horizontal border + matching cell RGB fill!)
+        for (mb in mergedBands) {
+            val anchorIdx = filledRows.indices.minByOrNull { i ->
+                abs((filledRows[i].y1 + filledRows[i].y2) / 2f - mb.cy)
+            } ?: continue
+            val anchorRow = filledRows[anchorIdx]
+            if (abs((anchorRow.y1 + anchorRow.y2) / 2f - mb.cy) > rowPitch * 0.85f) continue
 
-            if (subj.isNotBlank()) {
-                val (st, en) = if (subj == "Разговоры о важном" && lessonNum == 0) {
-                    "07:55" to "08:10"
-                } else {
-                    row.start to row.end
-                }
-                lessons += CustomLesson(
-                    number = lessonNum,
-                    startTime = st,
-                    endTime = en,
-                    subject = subj,
-                    room = room,
-                )
+            val directOverlapX = mb.x1 <= (colRight + colW * 0.15f) && mb.x2 >= (colLeft - colW * 0.15f)
+            val coversTargetX = when {
+                directOverlapX -> true
+                mb.x1 > colRight && (mb.x1 - colRight) <= colW * 3.8f ->
+                    !hasVerticalBorderLocal(bitmap, anchorRow.y1, anchorRow.y2, colRight, mb.x1)
+                mb.x2 < colLeft && (colLeft - mb.x2) <= colW * 3.8f ->
+                    !hasVerticalBorderLocal(bitmap, anchorRow.y1, anchorRow.y2, mb.x2, colLeft)
+                else -> false
             }
+            if (!coversTargetX) continue
+
+            val (mSubj, mRoom) = parseMergedBandText(mb.text, extraDict)
+            if (mSubj.isBlank()) continue
+            val isRazgovory = mSubj.lowercase(Locale.ROOT).contains("разгов")
+
+            // Direct overlap (merged text physically crosses targetClass column, e.g. 9В/9Г/11А)
+            // always overrides clipped single-column OCR!
+            val canApplyAnchor = directOverlapX || isRazgovory ||
+                (rowSubjects[anchorIdx].isBlank() && rowRooms[anchorIdx].isBlank())
+            if (!canApplyAnchor) continue
+
+            val anchorRgb = rowBgRgb[anchorIdx]
+            val anchorLum = (anchorRgb[0] + anchorRgb[1] + anchorRgb[2]) / 3f
+            val coveredRows = expandMergedRowIndices(
+                anchorIdx = anchorIdx,
+                rowCount = filledRows.size,
+                allowExpand = !isRazgovory,
+                isRowEmpty = { i -> rowSubjects[i].isBlank() && rowRooms[i].isBlank() },
+                canBridgeRows = { upperIdx, lowerIdx ->
+                    val yBound = (filledRows[upperIdx].y2 + filledRows[lowerIdx].y1) / 2f
+                    val adjIdx = if (upperIdx < anchorIdx) upperIdx else lowerIdx
+                    val adjRgb = rowBgRgb[adjIdx]
+                    val adjLum = (adjRgb[0] + adjRgb[1] + adjRgb[2]) / 3f
+                    val refLum = min(anchorLum, adjLum)
+                    val hasBorder = hasHorizontalBorder(bitmap, colLeft, colRight, yBound, refLum)
+                    !hasBorder && rgbDistance(adjRgb, anchorRgb) < 22f
+                },
+            )
+            for (idx in coveredRows) {
+                rowSubjects[idx] = mSubj
+                rowRooms[idx] = mRoom
+            }
+        }
+
+        val lessons = mutableListOf<CustomLesson>()
+        val firstRowLooksZero = filledRows.firstOrNull()?.let { r0 ->
+            r0.start < "08:00" || rowSubjects.firstOrNull() == "Разговоры о важном"
+        } == true
+        val startNum = if (firstRowLooksZero) 0 else 1
+        var seenMorningLesson = false
+
+        filledRows.forEachIndexed { idx, row ->
+            val subj = rowSubjects[idx]
+            if (subj.isBlank()) return@forEachIndexed
+            val lessonNum = startNum + idx
+            val (st, en) = if (subj == "Разговоры о важном" && lessonNum == 0) {
+                "07:55" to "08:10"
+            } else {
+                row.start to row.end
+            }
+            // Skip duplicate 2nd-shift afternoon "Разговоры о важном" for 1st-shift classes
+            if (subj == "Разговоры о важном" && seenMorningLesson && st >= "12:30") {
+                return@forEachIndexed
+            }
+            if (st < "11:00") seenMorningLesson = true
+            lessons += CustomLesson(
+                number = lessonNum,
+                startTime = st,
+                endTime = en,
+                subject = subj,
+                room = rowRooms[idx],
+            )
         }
 
         return ParsedScheduleResult(dateIso = detectedDate, lessons = lessons.sortedBy { it.number })
@@ -941,16 +1058,190 @@ object LocalScheduleOcrEngine {
         val start: String,
         val end: String,
         val x2: Int,
+        val width: Int = 36,
     )
 
-    private fun inferNextBellSlot(prevEnd: String): Pair<String, String> {
-        val parts = prevEnd.split(":")
+    private val STANDARD_BELLS: List<Pair<String, String>> = listOf(
+        "08:00" to "08:40",
+        "08:50" to "09:30",
+        "09:45" to "10:25",
+        "10:40" to "11:20",
+        "11:30" to "12:10",
+        "12:20" to "13:00",
+        "13:15" to "13:55",
+        "14:10" to "14:50",
+        "14:55" to "15:35",
+    )
+
+    private fun hhmmToMinutes(hhmm: String): Int {
+        val parts = hhmm.split(":")
         val h = parts.getOrNull(0)?.toIntOrNull() ?: 8
-        val m = parts.getOrNull(1)?.toIntOrNull() ?: 40
-        val startMin = h * 60 + m + 10
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        return h * 60 + m
+    }
+
+    private fun inferPrevBellSlot(nextStart: String): Pair<String, String> {
+        val nextMin = hhmmToMinutes(nextStart)
+        for (i in 1 until STANDARD_BELLS.size) {
+            if (abs(hhmmToMinutes(STANDARD_BELLS[i].first) - nextMin) <= 12) {
+                return STANDARD_BELLS[i - 1]
+            }
+        }
+        if (nextStart <= "08:25") return "07:55" to "08:10"
+        val endMin = nextMin - 10
+        val startMin = (endMin - 40).coerceAtLeast(7 * 60)
+        return String.format(Locale.US, "%02d:%02d", startMin / 60, startMin % 60) to
+            String.format(Locale.US, "%02d:%02d", endMin / 60, endMin % 60)
+    }
+
+    private fun inferNextBellSlot(prevEnd: String): Pair<String, String> {
+        val prevMin = hhmmToMinutes(prevEnd)
+        for (i in 0 until STANDARD_BELLS.size - 1) {
+            if (abs(hhmmToMinutes(STANDARD_BELLS[i].second) - prevMin) <= 12) {
+                return STANDARD_BELLS[i + 1]
+            }
+        }
+        val startMin = prevMin + 10
         val endMin = startMin + 40
         return String.format(Locale.US, "%02d:%02d", startMin / 60, startMin % 60) to
             String.format(Locale.US, "%02d:%02d", endMin / 60, endMin % 60)
+    }
+
+    private fun medianFloat(values: FloatArray, count: Int): Float {
+        if (count <= 0) return 0f
+        val copy = values.copyOf(count)
+        copy.sort()
+        return copy[count / 2]
+    }
+
+    private fun rgbDistance(a: FloatArray, b: FloatArray): Float {
+        val dr = a[0] - b[0]
+        val dg = a[1] - b[1]
+        val db = a[2] - b[2]
+        return sqrt(dr * dr + dg * dg + db * db)
+    }
+
+    private fun cellMedianRgb(bitmap: Bitmap, x1: Int, y1: Int, x2: Int, y2: Int): FloatArray {
+        val cx1 = (x1 + 2).coerceIn(0, bitmap.width - 1)
+        val cy1 = (y1 + 2).coerceIn(0, bitmap.height - 1)
+        val cx2 = (x2 - 2).coerceIn(cx1 + 1, bitmap.width)
+        val cy2 = (y2 - 2).coerceIn(cy1 + 1, bitmap.height)
+        val w = cx2 - cx1
+        val h = cy2 - cy1
+        if (w <= 0 || h <= 0) return floatArrayOf(255f, 255f, 255f)
+
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, cx1, cy1, w, h)
+        val n = pixels.size
+        val lums = FloatArray(n)
+        for (i in 0 until n) {
+            val p = pixels[i]
+            lums[i] = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3f
+        }
+        val medLum = medianFloat(lums, n)
+        val rs = FloatArray(n)
+        val gs = FloatArray(n)
+        val bs = FloatArray(n)
+        var kept = 0
+        for (i in 0 until n) {
+            if (lums[i] >= medLum - 10f) {
+                val p = pixels[i]
+                rs[kept] = Color.red(p).toFloat()
+                gs[kept] = Color.green(p).toFloat()
+                bs[kept] = Color.blue(p).toFloat()
+                kept++
+            }
+        }
+        if (kept == 0) {
+            for (i in 0 until n) {
+                val p = pixels[i]
+                rs[i] = Color.red(p).toFloat()
+                gs[i] = Color.green(p).toFloat()
+                bs[i] = Color.blue(p).toFloat()
+            }
+            kept = n
+        }
+        return floatArrayOf(
+            medianFloat(rs, kept),
+            medianFloat(gs, kept),
+            medianFloat(bs, kept),
+        )
+    }
+
+    private fun hasHorizontalBorder(
+        bitmap: Bitmap,
+        x1: Int,
+        x2: Int,
+        yBoundary: Float,
+        refLum: Float,
+    ): Boolean {
+        val cx1 = (x1 + 2).coerceIn(0, bitmap.width - 1)
+        val cx2 = (x2 - 2).coerceIn(cx1 + 1, bitmap.width)
+        val by1 = (yBoundary.roundToInt() - 2).coerceIn(0, bitmap.height - 1)
+        val by2 = (yBoundary.roundToInt() + 3).coerceIn(by1 + 1, bitmap.height)
+        val w = cx2 - cx1
+        val h = by2 - by1
+        if (w <= 0 || h <= 0) return true
+
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, cx1, by1, w, h)
+        val rowLums = FloatArray(w)
+        var minLineMed = Float.MAX_VALUE
+        for (ry in 0 until h) {
+            val rowOff = ry * w
+            for (rx in 0 until w) {
+                val p = pixels[rowOff + rx]
+                rowLums[rx] = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3f
+            }
+            val med = medianFloat(rowLums, w)
+            if (med < minLineMed) minLineMed = med
+        }
+        return (refLum - minLineMed) > 16f
+    }
+
+    /**
+     * Vignette-immune vertical gridline detector: checks whether any vertical scanline between
+     * [xStart] and [xEnd] has a sharp dark dip relative to its local +-5px left/right neighbors.
+     */
+    private fun hasVerticalBorderLocal(
+        bitmap: Bitmap,
+        y1: Int,
+        y2: Int,
+        xStart: Int,
+        xEnd: Int,
+    ): Boolean {
+        val cy1 = (y1 + 2).coerceIn(0, bitmap.height - 1)
+        val cy2 = (y2 - 2).coerceIn(cy1 + 1, bitmap.height)
+        val cx1 = min(xStart, xEnd).coerceIn(0, bitmap.width - 1)
+        val cx2 = max(xStart, xEnd).coerceIn(cx1, bitmap.width)
+        val w = cx2 - cx1
+        val h = cy2 - cy1
+        if (h <= 0 || w <= 4) return false
+
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, cx1, cy1, w, h)
+        val colMeds = FloatArray(w)
+        val colLums = FloatArray(h)
+        for (rx in 0 until w) {
+            for (ry in 0 until h) {
+                val p = pixels[ry * w + rx]
+                colLums[ry] = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3f
+            }
+            colMeds[rx] = medianFloat(colLums, h)
+        }
+        for (i in 2 until w - 2) {
+            var leftRef = 0f
+            for (j in (i - 5).coerceAtLeast(0) until (i - 1).coerceAtLeast(1)) {
+                if (colMeds[j] > leftRef) leftRef = colMeds[j]
+            }
+            var rightRef = 0f
+            for (j in (i + 2).coerceAtMost(w - 1) until (i + 6).coerceAtMost(w)) {
+                if (colMeds[j] > rightRef) rightRef = colMeds[j]
+            }
+            val dip = min(leftRef, rightRef) - colMeds[i]
+            if (dip > 16f) return true
+        }
+        return false
     }
 
     private fun isReddishCell(bitmap: Bitmap, x1: Int, y1: Int, x2: Int, y2: Int): Boolean {
@@ -981,24 +1272,68 @@ object LocalScheduleOcrEngine {
         val r = rSum / n
         val g = gSum / n
         val b = bSum / n
-        return r > 110 && g < 75 && b < 80
+        return r > 110 && (r - g) >= 35 && (r - b) >= 45 && g < 110 && b < 105
     }
 
-    private fun parseMergedBandText(
+    internal fun expandMergedRowIndices(
+        anchorIdx: Int,
+        rowCount: Int,
+        allowExpand: Boolean,
+        isRowEmpty: (Int) -> Boolean,
+        canBridgeRows: (upperIdx: Int, lowerIdx: Int) -> Boolean,
+    ): List<Int> {
+        if (anchorIdx !in 0 until rowCount) return emptyList()
+        if (!allowExpand) return listOf(anchorIdx)
+        val covered = mutableListOf(anchorIdx)
+        var cur = anchorIdx
+        while (cur > 0) {
+            val prev = cur - 1
+            if (!isRowEmpty(prev) || !canBridgeRows(prev, cur)) break
+            covered += prev
+            cur = prev
+        }
+        cur = anchorIdx
+        while (cur + 1 < rowCount) {
+            val next = cur + 1
+            if (!isRowEmpty(next) || !canBridgeRows(cur, next)) break
+            covered += next
+            cur = next
+        }
+        return covered.sorted()
+    }
+
+    internal fun parseMergedBandText(
         raw: String,
-        extraDict: List<Pair<String, String>>,
+        extraDict: List<Pair<String, String>> = emptyList(),
     ): Pair<String, String> {
-        val roomListRegex = Regex(
-            """(\d{2,3}[а-яА-Яa-zA-Z]?(?:\s*[,;._/]\s*(?:\d{1,3}[а-яА-Яa-zA-Z]?|6[мmиu][6б]|биб|библ|1к|2к))+)\s*$""",
+        val cleanedRaw = raw.trim().replace(Regex("""[,;.\s)\]]+$"""), "")
+        if (cleanedRaw.isBlank()) return "" to ""
+        // Reject false merged clusters that interleave multiple class columns (e.g. "Рус.яз 227 Обществ 322 Алгебра 316")
+        if (Regex("""\b[1-5]\d{2}\b\s+[А-Яа-яA-Za-z]{3,}""").containsMatchIn(cleanedRaw)) {
+            return "" to ""
+        }
+        // Separate fused exam+room tokens like "ОГ9328," / "0F9328," / "E19327,"
+        val fixed = cleanedRaw.replace(
+            Regex("""([А-Яа-яA-Za-z][0-9A-Za-zА-Яа-я]?[9ЭЗэз])([1-5]\d{2})(?=\s*[,;._/ ]|$)"""),
+            "$1 $2",
+        )
+        val tok = """(?:[1-9]\d{0,2}[а-яА-Яa-zA-Z]?|6[мmиu][6б]|биб|библ|1к|2к)"""
+        val multiRoomRegex = Regex(
+            """(?:^|[\sА-Яа-яA-Za-z])([1-9]\d{1,2}[а-яА-Яa-zA-Z]?(?:\s*[,;._/]\s*$tok|\s+$tok)+)$""",
             RegexOption.IGNORE_CASE,
         )
-        val m = roomListRegex.find(raw)
+        val singleRoomRegex = Regex("""\s+([1-9]\d{2}[а-яА-Яa-zA-Z]?)$""")
+        val m = multiRoomRegex.find(fixed) ?: singleRoomRegex.find(fixed)
         return if (m != null) {
-            val subj = cleanOcrSubject(raw.substring(0, m.range.first).trim(), false, extraDict)
-            val room = cleanOcrRoom(m.groupValues[1])
-            subj to room
+            val roomGroup = m.groups[1]!!
+            val roomNormalized = roomGroup.value.trim().replace(
+                Regex("""(\d{2,3}[а-яА-Яa-zA-Z]?)\s+(?=[1-9]\d{1,2}|биб|1к|2к)""", RegexOption.IGNORE_CASE),
+                "$1, ",
+            )
+            val subjRaw = fixed.substring(0, roomGroup.range.first).trim()
+            cleanOcrSubject(subjRaw, false, extraDict) to cleanOcrRoom(roomNormalized)
         } else {
-            cleanOcrSubject(raw, false, extraDict) to ""
+            cleanOcrSubject(fixed, false, extraDict) to ""
         }
     }
 
@@ -1053,20 +1388,30 @@ object LocalScheduleOcrEngine {
     internal fun parseOcrTimeRange(raw: String): Pair<String, String>? {
         val cleaned = raw
             .replace('O', '0').replace('o', '0').replace('О', '0').replace('о', '0')
+            .replace('U', '0').replace('u', '0').replace('D', '0').replace('Q', '0')
             .replace('S', '8').replace('B', '8').replace('В', '8')
             .replace('l', '1').replace('I', '1')
-        val r1 = Regex("""(\d{1,2})[.: ](\d{2})\s*[-–—]?\s*(\d{1,2})[.: ]?(\d{2})""")
-        val r2 = Regex("""(\d{2})(\d{2})\s*[-–—]?\s*(\d{2})(\d{2})""")
-        val m = r1.find(cleaned) ?: r2.find(cleaned) ?: return null
-        val h1 = m.groupValues[1].toIntOrNull() ?: return null
-        val m1 = m.groupValues[2].toIntOrNull() ?: return null
-        val h2 = m.groupValues[3].toIntOrNull() ?: return null
-        val m2 = m.groupValues[4].toIntOrNull() ?: return null
-        if (m1 !in 0..59 || m2 !in 0..59) return null
-        val t1 = h1 * 60 + m1
-        val t2 = h2 * 60 + m2
-        if (t1 in (7 * 60 + 30)..(18 * 60 + 30) && (t2 - t1) in 10..75) {
-            return String.format(Locale.US, "%02d:%02d", h1, m1) to String.format(Locale.US, "%02d:%02d", h2, m2)
+        val patterns = listOf(
+            Regex("""(\d{1,2})[.: ]?(\d{2})\s*[-–—]\s*(\d{1,2})[.: ]?(\d{2})"""),
+            Regex("""(\d{2})[.: ]?(\d{2})\s*[.\-–— ]?\s*(\d{2})[.: ]?(\d{2})"""),
+        )
+        for (regex in patterns) {
+            for (m in regex.findAll(cleaned)) {
+                var h1 = m.groupValues[1].toIntOrNull() ?: continue
+                val m1 = m.groupValues[2].toIntOrNull() ?: continue
+                val h2 = m.groupValues[3].toIntOrNull() ?: continue
+                val m2 = m.groupValues[4].toIntOrNull() ?: continue
+                if (m1 !in 0..59 || m2 !in 0..59) continue
+                // Recover "05.00-08.40" / "0500-08.40" where OCR read '8' as '5' or '6'
+                if ((h1 == 5 || h1 == 6) && h2 == 8 && ((8 * 60 + m2) - (8 * 60 + m1)) in 30..50) {
+                    h1 = 8
+                }
+                val t1 = h1 * 60 + m1
+                val t2 = h2 * 60 + m2
+                if (t1 in (7 * 60 + 30)..(18 * 60 + 30) && (t2 - t1) in 10..75) {
+                    return String.format(Locale.US, "%02d:%02d", h1, m1) to String.format(Locale.US, "%02d:%02d", h2, m2)
+                }
+            }
         }
         return null
     }
@@ -1085,6 +1430,10 @@ object LocalScheduleOcrEngine {
             t = "${t.substring(0, 3)},${t.substring(3)}"
         }
         if (t.lowercase(Locale.ROOT) in setOf("биб", "библ", "библиотека")) return "Библиотека"
+        // Normalize consistent ", " spacing only when spaces already appear or multi-room list > 2 items
+        if (t.count { it == ',' } >= 2 && " " in t) {
+            t = t.replace(Regex("""\s*,\s*"""), ", ")
+        }
         // Reject stray non-room words (e.g. clipped Cyrillic from "РАЗГОВОРЫ О ВАЖНОМ")
         val hasDigits = t.any { it.isDigit() }
         val knownLocation = t.lowercase(Locale.ROOT) in setOf("спортзал", "библиотека", "аз", "1к", "2к")
@@ -1152,26 +1501,37 @@ object LocalScheduleOcrEngine {
         val lowClean = low.replace(Regex("""[^а-яa-z0-9.\-/ ]"""), "").trim()
         val lowNoDots = lowClean.trimEnd('.', ',', '-', ' ')
 
-        if ("огэ" in lowClean || "огз" in lowClean) {
-            return if ("мат" in lowClean || "мит" in lowClean) "Пробный ОГЭ математика" else "Пробный ОГЭ"
-        }
-        if ("егэ" in lowClean || "егз" in lowClean) {
+        val hasOgeToken = listOf("огэ", "огз", "ог9", "0г9", "079", "0f9", "оf9", "проб", "про6").any { it in lowClean }
+        val hasEgeToken = listOf("егэ", "егз", "ег9", "e19", "е19").any { it in lowClean }
+        if (hasEgeToken || (hasOgeToken && "рус" in lowClean)) {
             return if ("рус" in lowClean) "Пробный ЕГЭ русский язык" else "Пробный ЕГЭ"
         }
-        if ("разгов" in lowClean || "важн" in lowClean) return "Разговоры о важном"
+        if (hasOgeToken) {
+            return if ("мат" in lowClean || "мит" in lowClean) "Пробный ОГЭ математика" else "Пробный ОГЭ"
+        }
+        if ("разгов" in lowClean || "важн" in lowClean || lowClean.startsWith("разго")) return "Разговоры о важном"
         if (("род" in lowClean || "poд" in low) && ("лит" in lowClean || "мт" in lowClean)) return "Родная литература"
-        if (Regex("""род[.\-\s]?[яам]""").containsMatchIn(lowClean) || lowClean.startsWith("род")) return "Родной язык"
-        if (("/" in raw || "инф" in lowClean || "иф" in lowClean || lowClean.endsWith("ф")) &&
-            ("ин" in lowClean || "нп" in lowClean || "мм" in lowClean || "/" in raw)
+        if (Regex("""род[.\-\s]?[яам]""").containsMatchIn(lowClean) ||
+            lowClean.startsWith("род") ||
+            lowClean in setOf("ро..м", "ро.м", "ро.я")
+        ) return "Родной язык"
+        if (("/" in raw || "инф" in lowClean || "иф" in lowClean || "миф" in lowClean || lowClean.endsWith("ф")) &&
+            ("ин" in lowClean || "нп" in lowClean || "мм" in lowClean || "миф" in lowClean || "/" in raw)
         ) {
             return "Ин.яз / Информатика"
         }
         if (lowClean.endsWith("-ра") ||
-            (lowClean.endsWith("ра") && (lowClean.startsWith("ф") || "-" in raw || isMaroonCell))
+            (lowClean.endsWith("ра") && (lowClean.startsWith("ф") || "-" in raw || isMaroonCell)) ||
+            (isMaroonCell && (lowClean.startsWith("ф") || lowClean.startsWith("д") || "-р" in lowClean) && lowClean.length <= 6)
         ) {
             return "Физкультура"
         }
-        if (lowNoDots in setOf("ин", "ип", "нп", "ин.я", "иня", "ня", "нп.я")) return "Английский язык"
+        if (!isMaroonCell && "-" !in raw && lowClean in setOf("фа", "фи", "физ", "физа", "физка", "физк")) {
+            return "Физика"
+        }
+        if (lowNoDots in setOf("ин", "ип", "нп", "ин.я", "иня", "ня", "нп.я", "ни.а", "ниа", "ин.а", "ни.я")) {
+            return "Английский язык"
+        }
         if (lowClean.startsWith("х") && ("м" in lowClean || "и" in lowClean) && lowClean.length <= 6) return "Химия"
 
         val compact = lowClean.replace(Regex("""[^а-я0-9]"""), "")

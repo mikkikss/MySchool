@@ -372,4 +372,66 @@ class GradeCalculatorTest {
         assertEquals(LocalOcrProfile.ULTRA, LocalOcrProfile.fromId("ultra"))
         assertTrue(LocalOcrProfile.entries.all { it.detUrls.size >= 2 && it.recUrls.size >= 2 })
     }
+
+    @Test
+    fun localOcrMultiRowMergedExpansionAndRoomParsingWork() {
+        // 3-row Пробный ОГЭ with 7 rooms (normal + fused OCR variants)
+        val (s1, r1) = LocalScheduleOcrEngine.parseMergedBandText("Пробный ОГЭ 328, 313, 322, 320, 327, 228, 331")
+        assertEquals("Пробный ОГЭ", s1)
+        assertEquals("328, 313, 322, 320, 327, 228, 331", r1)
+
+        val (s2, r2) = LocalScheduleOcrEngine.parseMergedBandText("Про6mмi 0F9328, 313, 322, 320, 327, 228,331.")
+        assertEquals("Пробный ОГЭ", s2)
+        assertEquals("328, 313, 322, 320, 327, 228, 331", r2)
+
+        val (s3, r3) = LocalScheduleOcrEngine.parseMergedBandText("Пробный ОГЭ 328 313 322")
+        assertEquals("Пробный ОГЭ", s3)
+        assertEquals("328, 313, 322", r3)
+
+        val (s4, r4) = LocalScheduleOcrEngine.parseMergedBandText("Poд.m 247,248,103_315,218,6m6,331")
+        assertEquals("Родной язык", s4)
+        assertEquals("247,248,103,315,218,биб,331", r4)
+
+        // Reject false merged clusters combining separate class columns
+        val (sBad, rBad) = LocalScheduleOcrEngine.parseMergedBandText("Рус.яз 227 Обществ 322 Алгебра 316")
+        assertEquals("", sBad)
+        assertEquals("", rBad)
+
+        // Flexible OCR time recovery for Row 1 / Row 2
+        assertEquals("08:00" to "08:40", LocalScheduleOcrEngine.parseOcrTimeRange("05.00-08.4U"))
+        assertEquals("08:00" to "08:40", LocalScheduleOcrEngine.parseOcrTimeRange("0500-08.40"))
+        assertEquals("08:50" to "09:30", LocalScheduleOcrEngine.parseOcrTimeRange("2 0850-09.30"))
+        assertEquals("08:50" to "09:30", LocalScheduleOcrEngine.parseOcrTimeRange("2 0850.09.30"))
+        assertEquals("10:40" to "11:20", LocalScheduleOcrEngine.parseOcrTimeRange("10.40-11 20"))
+
+        // 3-row vertical expansion from center anchor (rows 0, 1, 2 share merged fill; row 3 has border/subject)
+        val expanded3 = LocalScheduleOcrEngine.expandMergedRowIndices(
+            anchorIdx = 1,
+            rowCount = 6,
+            allowExpand = true,
+            isRowEmpty = { i -> i <= 2 },
+            canBridgeRows = { u, l -> u >= 0 && l <= 2 },
+        )
+        assertEquals(listOf(0, 1, 2), expanded3)
+
+        // 4-row vertical expansion (e.g. Пробный ЕГЭ across rows 3..6)
+        val expanded4 = LocalScheduleOcrEngine.expandMergedRowIndices(
+            anchorIdx = 5,
+            rowCount = 8,
+            allowExpand = true,
+            isRowEmpty = { i -> i >= 3 },
+            canBridgeRows = { u, l -> u >= 3 && l <= 6 },
+        )
+        assertEquals(listOf(3, 4, 5, 6), expanded4)
+
+        // Single-row banner (Разговоры о важном) must never expand into empty row 1
+        val singleBanner = LocalScheduleOcrEngine.expandMergedRowIndices(
+            anchorIdx = 0,
+            rowCount = 6,
+            allowExpand = false,
+            isRowEmpty = { true },
+            canBridgeRows = { _, _ -> true },
+        )
+        assertEquals(listOf(0), singleBanner)
+    }
 }

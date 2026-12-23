@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -342,22 +343,30 @@ fun PhotoScheduleSheet(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         OutlinedButton(
                             onClick = { photoPicker.launch("image/*") },
                             enabled = !isParsing,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(0.85f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(0.95f),
                         ) {
                             Icon(Icons.Rounded.Image, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Другое", fontSize = 12.sp, maxLines = 1)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Другое",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         Button(
                             onClick = { runLocalRecognition(pFile) },
                             enabled = !isParsing,
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Palette.MarkFive),
                             modifier = Modifier.weight(1.25f),
                         ) {
@@ -370,13 +379,15 @@ fun PhotoScheduleSheet(
                             } else {
                                 Icon(Icons.Rounded.Memory, null, tint = Color.White, modifier = Modifier.size(16.dp))
                             }
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = if (isParsing && parsingLocal) "Читаем…" else "Локально",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         OutlinedButton(
@@ -390,7 +401,8 @@ fun PhotoScheduleSheet(
                             },
                             enabled = !isParsing,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(0.95f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(0.80f),
                         ) {
                             if (isParsing && !parsingLocal) {
                                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -398,7 +410,13 @@ fun PhotoScheduleSheet(
                                 Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(15.dp))
                             }
                             Spacer(Modifier.width(4.dp))
-                            Text("ИИ", fontSize = 12.sp, maxLines = 1)
+                            Text(
+                                text = "ИИ",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
 
