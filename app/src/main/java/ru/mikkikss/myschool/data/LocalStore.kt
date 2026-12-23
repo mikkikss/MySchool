@@ -44,6 +44,7 @@ class LocalStore(context: Context) {
     private val snapshotFile = File(appContext.filesDir, "diary_snapshot_v1.json")
     private val customSchedulesFile = File(appContext.filesDir, "custom_schedules_v1.json")
     val schedulePhotosDir = File(appContext.filesDir, "schedule_photos").apply { mkdirs() }
+    val avatarsDir = File(appContext.filesDir, "avatars").apply { mkdirs() }
     private val gson = Gson()
 
     // --- Auth session ---
@@ -204,6 +205,27 @@ class LocalStore(context: Context) {
         val clean = name.trim()
         if (clean.isBlank()) map.remove(personId) else map[personId] = clean
         settingsPrefs.edit { putString("classmate_names_json", gson.toJson(map)) }
+        return map
+    }
+
+    // --- Custom user avatars ---
+
+    fun loadCustomAvatars(): Map<String, String> {
+        val raw = settingsPrefs.getString("custom_avatars_json", null) ?: return emptyMap()
+        return runCatching {
+            val type = object : TypeToken<Map<String, String>>() {}.type
+            gson.fromJson<Map<String, String>>(raw, type) ?: emptyMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveCustomAvatar(personId: String, path: String?): Map<String, String> {
+        val map = loadCustomAvatars().toMutableMap()
+        val prev = map[personId]
+        if (!prev.isNullOrBlank() && prev != path) {
+            runCatching { File(prev).delete() }
+        }
+        if (path.isNullOrBlank()) map.remove(personId) else map[personId] = path
+        settingsPrefs.edit { putString("custom_avatars_json", gson.toJson(map)) }
         return map
     }
 

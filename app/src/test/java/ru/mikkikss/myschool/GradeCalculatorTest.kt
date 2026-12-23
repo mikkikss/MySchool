@@ -366,6 +366,24 @@ class GradeCalculatorTest {
         )
         assertEquals(listOf("Самостоятельная работа"), evWithMarkControl.controlWorkLabels)
 
+        val evThematicTest = Gson().fromJson(
+            """{"id":3,"subject_name":"Иностранный (английский) язык","course_lesson_type":"THEMATIC_TEST"}""",
+            ScheduleEvent::class.java,
+        )
+        assertEquals(listOf("Контрольная работа"), evThematicTest.controlWorkLabels)
+
+        val evLessonFormObj = Gson().fromJson(
+            """{"id":4,"subject_name":"Физика","lesson_form":{"name":"Контрольная работа"},"course_lesson_type":"THEMATIC_TEST"}""",
+            ScheduleEvent::class.java,
+        )
+        assertEquals(listOf("Контрольная работа"), evLessonFormObj.controlWorkLabels)
+
+        val detailsWithNsi = Gson().fromJson(
+            """{"id":5,"subject_name":"Химия","lesson_type_nsi":{"name":"Проверочная работа"}}""",
+            ru.mikkikss.myschool.data.LessonDetails::class.java,
+        )
+        assertEquals(listOf("Проверочная работа"), detailsWithNsi.controlWorkLabels)
+
         assertEquals(4, LocalOcrProfile.entries.size)
         assertEquals(LocalOcrProfile.LITE, LocalOcrProfile.fromId("lite"))
         assertEquals(LocalOcrProfile.BALANCED, LocalOcrProfile.fromId("unknown"))

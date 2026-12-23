@@ -116,12 +116,18 @@ data class ScheduleEvent(
     @SerializedName("nonattendance_reason_id") val nonattendanceReasonId: Int? = null,
     @SerializedName("is_missed_lesson") val isMissedLesson: Boolean? = null,
     @SerializedName("lesson_type") val lessonType: String? = null,
+    @SerializedName("course_lesson_type") val courseLessonType: JsonElement? = null,
+    @SerializedName("lesson_form") val lessonForm: JsonElement? = null,
+    @SerializedName("lesson_type_nsi") val lessonTypeNsi: JsonElement? = null,
+    @SerializedName("lesson_education_type") val lessonEducationType: JsonElement? = null,
+    @SerializedName("format_name") val formatName: JsonElement? = null,
     @SerializedName("cancelled") val cancelled: Boolean? = null,
     @SerializedName("control") val control: JsonElement? = null,
     @SerializedName("activities") val activities: JsonElement? = null,
     @SerializedName("control_form_name") val controlFormName: String? = null,
     @SerializedName("homework") val homework: EventHomeworkSummary? = null,
     @SerializedName("marks") val marks: List<EventMark>? = null,
+    val extraControlLabels: List<String>? = null,
 ) {
     val isLesson: Boolean
         get() = source in setOf("PLAN", "AE", "CE") || subjectId != null
@@ -130,39 +136,18 @@ data class ScheduleEvent(
         get() = isMissedLesson == true || (absenceReasonId ?: 0) > 0 || (nonattendanceReasonId ?: 0) > 0
 
     val controlWorkLabels: List<String>
-        get() {
-            val out = linkedSetOf<String>()
-            fun collectControlElement(el: JsonElement?, requireKeyword: Boolean) {
-                if (el == null || el.isJsonNull) return
-                when {
-                    el.isJsonPrimitive -> {
-                        val s = el.asString.trim()
-                        if (s.isNotBlank() && (!requireKeyword || isControlKeyword(s))) out += s
-                    }
-                    el.isJsonArray -> el.asJsonArray.forEach { collectControlElement(it, requireKeyword) }
-                    el.isJsonObject -> {
-                        val o = el.asJsonObject
-                        for (k in listOf("control_form_name", "name", "title", "type_name", "label", "description")) {
-                            val v = o.get(k)?.takeIf { it.isJsonPrimitive }?.asString?.trim()
-                            if (!v.isNullOrBlank() && (!requireKeyword || isControlKeyword(v))) {
-                                out += v
-                                break
-                            }
-                        }
-                    }
-                }
-            }
-            collectControlElement(control, requireKeyword = false)
-            collectControlElement(activities, requireKeyword = true)
-            controlFormName?.trim()?.takeIf { it.isNotBlank() && isControlKeyword(it) }?.let { out += it }
-            marks.orEmpty().forEach { m ->
-                val f = m.controlFormName?.trim().orEmpty()
-                if (f.isNotBlank() && (m.isExam || isControlKeyword(f))) {
-                    out += f
-                }
-            }
-            return out.toList()
-        }
+        get() = extractControlWorkLabels(
+            courseLessonType = courseLessonType,
+            lessonForm = lessonForm,
+            lessonTypeNsi = lessonTypeNsi,
+            lessonEducationType = lessonEducationType,
+            formatName = formatName,
+            control = control,
+            activities = activities,
+            controlFormName = controlFormName,
+            marks = marks,
+            extraLabels = extraControlLabels,
+        )
 
     companion object {
         private val CONTROL_KEYWORDS = listOf(
@@ -183,11 +168,98 @@ data class ScheduleEvent(
             "итогов",
             "рубежн",
             "тестирован",
+            "практическ",
+            "лабораторн",
         )
 
         internal fun isControlKeyword(text: String): Boolean {
             val l = text.lowercase(Locale.ROOT)
             return CONTROL_KEYWORDS.any { l.contains(it) }
+        }
+
+        internal fun mapCourseLessonTypeCode(raw: String): String? {
+            val code = raw.trim().uppercase(Locale.ROOT)
+            return when {
+                code in setOf("THEMATIC_TEST", "MODULE_TEST", "CONTROL_WORK", "CONTROL", "FINAL_TEST", "TERM_TEST") ->
+                    "Контрольная работа"
+                code.contains("THEMATIC_TEST") || code.contains("MODULE_TEST") || code.contains("CONTROL_WORK") ->
+                    "Контрольная работа"
+                code.contains("DIAGNOSTIC") -> "Диагностическая работа"
+                code.contains("INDEPENDENT") || code == "QUIZ" -> "Самостоятельная работа"
+                code == "EXAM" || code.contains("FINAL_EXAM") -> "Экзамен"
+                isControlKeyword(raw) -> raw.trim()
+                else -> null
+            }
+        }
+
+        internal fun extractControlWorkLabels(
+            courseLessonType: JsonElement? = null,
+            lessonForm: JsonElement? = null,
+            lessonTypeNsi: JsonElement? = null,
+            lessonEducationType: JsonElement? = null,
+            formatName: JsonElement? = null,
+            control: JsonElement? = null,
+            activities: JsonElement? = null,
+            controlFormName: String? = null,
+            marks: List<EventMark>? = null,
+            extraLabels: List<String>? = null,
+        ): List<String> {
+            val out = linkedSetOf<String>()
+            fun collectElement(el: JsonElement?, requireKeyword: Boolean) {
+                if (el == null || el.isJsonNull) return
+                when {
+                    el.isJsonPrimitive -> {
+                        val s = el.asString.trim()
+                        if (s.isNotBlank() && (!requireKeyword || isControlKeyword(s))) out += s
+                    }
+                    el.isJsonArray -> el.asJsonArray.forEach { collectElement(it, requireKeyword) }
+                    el.isJsonObject -> {
+                        val o = el.asJsonObject
+                        for (k in listOf("control_form_name", "name", "title", "type_name", "label", "description")) {
+                            val v = o.get(k)?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                            if (!v.isNullOrBlank() && (!requireKeyword || isControlKeyword(v))) {
+                                out += v
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
+            collectElement(lessonForm, requireKeyword = true)
+            collectElement(lessonTypeNsi, requireKeyword = true)
+            collectElement(control, requireKeyword = false)
+            collectElement(activities, requireKeyword = true)
+            collectElement(lessonEducationType, requireKeyword = true)
+            collectElement(formatName, requireKeyword = true)
+            controlFormName?.trim()?.takeIf { it.isNotBlank() && isControlKeyword(it) }?.let { out += it }
+            extraLabels.orEmpty().forEach { lbl ->
+                val clean = lbl.trim()
+                if (clean.isNotBlank()) out += clean
+            }
+            if (courseLessonType != null && !courseLessonType.isJsonNull) {
+                val rawCode = when {
+                    courseLessonType.isJsonPrimitive -> courseLessonType.asString
+                    courseLessonType.isJsonObject -> {
+                        val o = courseLessonType.asJsonObject
+                        o.get("name")?.takeIf { it.isJsonPrimitive }?.asString
+                            ?: o.get("code")?.takeIf { it.isJsonPrimitive }?.asString
+                            ?: o.get("type")?.takeIf { it.isJsonPrimitive }?.asString
+                    }
+                    else -> null
+                }
+                val mapped = rawCode?.let { mapCourseLessonTypeCode(it) }
+                if (!mapped.isNullOrBlank() && out.none { it.equals(mapped, ignoreCase = true) }) {
+                    out += mapped
+                }
+            }
+            marks.orEmpty().forEach { m ->
+                val f = m.controlFormName?.trim().orEmpty()
+                if (f.isNotBlank() && (m.isExam || isControlKeyword(f))) {
+                    out += f
+                }
+            }
+            return out.toList()
         }
     }
 }
@@ -460,6 +532,10 @@ data class LessonDetails(
     @SerializedName("conference_link") val conferenceLink: String? = null,
     @SerializedName("is_missed_lesson") val isMissedLesson: Boolean? = null,
     @SerializedName("absence_reason_id") val absenceReasonId: Int? = null,
+    @SerializedName("course_lesson_type") val courseLessonType: JsonElement? = null,
+    @SerializedName("lesson_type_nsi") val lessonTypeNsi: JsonElement? = null,
+    @SerializedName("lesson_form") val lessonForm: JsonElement? = null,
+    @SerializedName("control") val control: JsonElement? = null,
     @SerializedName("comment") val comment: Any? = null,
     @SerializedName("teacher") val teacher: TeacherInfo? = null,
     @SerializedName("marks") val marks: List<EventMark> = emptyList(),
@@ -476,6 +552,15 @@ data class LessonDetails(
 
     val isAbsent: Boolean
         get() = isMissedLesson == true || (absenceReasonId ?: 0) > 0
+
+    val controlWorkLabels: List<String>
+        get() = ScheduleEvent.extractControlWorkLabels(
+            courseLessonType = courseLessonType,
+            lessonForm = lessonForm,
+            lessonTypeNsi = lessonTypeNsi,
+            control = control,
+            marks = marks,
+        )
 }
 
 data class LessonHomeworkItem(
@@ -585,7 +670,9 @@ data class ClassmateUser(
 }
 
 data class AvatarItem(
+    @SerializedName("id") val id: Long = 0L,
     @SerializedName("url") val url: String = "",
+    @SerializedName("is_default") val isDefault: Boolean = false,
 )
 
 // --- Extended Server Data (Rank History, Notifications, Visits, Attendance, Buffet) ---

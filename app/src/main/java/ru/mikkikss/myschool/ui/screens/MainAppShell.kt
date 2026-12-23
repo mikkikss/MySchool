@@ -168,7 +168,7 @@ private fun StudentCompactTopBar(
     viewModel: MainViewModel,
 ) {
     val child = uiState.activeChild ?: return
-    val avatarUrl = uiState.snapshot?.avatars?.firstOrNull()?.url
+    val avatarModel = uiState.activeAvatarModel
 
     Row(
         modifier = Modifier
@@ -192,9 +192,9 @@ private fun StudentCompactTopBar(
                     .background(Palette.AvatarBlue),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!avatarUrl.isNullOrBlank()) {
+                if (avatarModel != null) {
                     AsyncImage(
-                        model = avatarUrl,
+                        model = avatarModel,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

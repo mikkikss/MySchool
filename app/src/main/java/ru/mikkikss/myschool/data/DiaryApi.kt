@@ -1,7 +1,9 @@
 package ru.mikkikss.myschool.data
 
 import com.google.gson.JsonElement
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -9,7 +11,9 @@ import retrofit2.converter.scalars.ScalarsConverterFactory
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.ConcurrentHashMap
@@ -38,11 +42,22 @@ interface RegionalPortalApi {
         @Query("person_ids") personId: String,
         @Query("begin_date") beginDate: String,
         @Query("end_date") endDate: String,
-        @Query("expand") expand: String = "homework,marks,absence_reason_id,nonattendance_reason_id",
+        @Query("expand") expand: String = "homework,marks,materials,absence_reason_id,nonattendance_reason_id",
         @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
         @Header("X-Mes-Role") role: String = "student",
         @Header("Client-Type") clientType: String = CLIENT_TYPE_MOBILE,
     ): EventsPayload
+
+    @GET("api/ej/plan/family/v1/test_lessons/period")
+    suspend fun getTestLessons(
+        @Header("auth-token") token: String,
+        @Query("student_profile_id") studentId: Long,
+        @Query("from") fromDate: String,
+        @Query("to") toDate: String,
+        @Query("student_person_id") personId: String,
+        @Header("X-Mes-Subsystem") subsystem: String = "familyweb",
+        @Header("Client-Type") clientType: String = CLIENT_TYPE_MOBILE,
+    ): JsonElement
 
     @GET("api/family/mobile/v1/marks")
     suspend fun getMarksByDate(
@@ -202,6 +217,26 @@ interface RegionalPortalApi {
         @Path("person_id") personId: String,
         @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
     ): List<AvatarItem>
+
+    @Multipart
+    @POST("api/avatarmanagement/v1/{person_id}")
+    suspend fun uploadAvatar(
+        @Header("auth-token") token: String,
+        @Path("person_id") personId: String,
+        @Part file: MultipartBody.Part,
+        @Part("is_default") isDefault: RequestBody,
+        @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
+        @Header("Client-Type") clientType: String = CLIENT_TYPE_MOBILE,
+    ): Response<JsonElement>
+
+    @DELETE("api/avatarmanagement/v1/{person_id}/{image_id}")
+    suspend fun deleteAvatar(
+        @Header("auth-token") token: String,
+        @Path("person_id") personId: String,
+        @Path("image_id") imageId: String,
+        @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
+        @Header("Client-Type") clientType: String = CLIENT_TYPE_MOBILE,
+    ): Response<Unit>
 }
 
 interface LegacyPortalApi {

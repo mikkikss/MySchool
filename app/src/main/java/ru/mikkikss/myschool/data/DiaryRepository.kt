@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 import retrofit2.Response
 import java.time.LocalDate
@@ -26,11 +29,13 @@ class DiaryRepository(
     val weekCache = ConcurrentHashMap<String, List<ScheduleEvent>>()
     val quarterRankingCache = ConcurrentHashMap<String, List<RankMember>>()
     val markDetailsCache = ConcurrentHashMap<Long, MarkDetails>()
+    val lessonDetailsCache = ConcurrentHashMap<Long, LessonDetails>()
 
     fun clearMemoryCaches() {
         weekCache.clear()
         quarterRankingCache.clear()
         markDetailsCache.clear()
+        lessonDetailsCache.clear()
     }
 
     suspend fun exchangeAuthCode(region: Region, code: String, state: String): Result<String> =
@@ -91,14 +96,14 @@ class DiaryRepository(
 
             val snapshot = coroutineScope {
                 val eventsJob = async {
-                    runCatching {
-                        api.getEvents(
-                            token = session.token,
-                            personId = child.contingentGuid,
-                            beginDate = DateUtils.formatIso(monday),
-                            endDate = DateUtils.formatIso(sunday),
-                        ).response
-                    }.onFailure { Log.w(TAG, "events failed: ${it.message}") }.getOrDefault(emptyList())
+                    fetchWeekEventsWithControlWorks(
+                        api = api,
+                        token = session.token,
+                        studentId = child.studentId,
+                        personId = child.contingentGuid,
+                        beginDate = DateUtils.formatIso(monday),
+                        endDate = DateUtils.formatIso(sunday),
+                    )
                 }
 
                 val marksDateJob = async {
@@ -271,6 +276,7 @@ class DiaryRepository(
 
     suspend fun loadWeekEvents(
         session: AuthSession,
+        studentId: Long,
         personId: String,
         monday: LocalDate,
         forceRefresh: Boolean = false,
@@ -283,12 +289,14 @@ class DiaryRepository(
             return@withContext Result.success(DemoData.buildSnapshot(session.region).weekEvents)
         }
         runCatching {
-            val events = ApiClientFactory.regional(session.region).getEvents(
+            val events = fetchWeekEventsWithControlWorks(
+                api = ApiClientFactory.regional(session.region),
                 token = session.token,
+                studentId = studentId,
                 personId = personId,
                 beginDate = key,
                 endDate = DateUtils.formatIso(monday.plusDays(6)),
-            ).response
+            )
             weekCache[key] = events
             events
         }
@@ -296,11 +304,210 @@ class DiaryRepository(
 
     suspend fun loadLessonDetails(session: AuthSession, lessonId: Long, studentId: Long): Result<LessonDetails> =
         withContext(Dispatchers.IO) {
+            lessonDetailsCache[lessonId]?.let { return@withContext Result.success(it) }
             if (session.isDemo) return@withContext Result.success(DemoData.demoLessonDetails(lessonId))
             runCatching {
-                ApiClientFactory.regional(session.region).getLessonDetails(session.token, lessonId, studentId)
+                val res = ApiClientFactory.regional(session.region).getLessonDetails(session.token, lessonId, studentId)
+                lessonDetailsCache[lessonId] = res
+                res
             }
         }
+
+    suspend fun uploadAvatar(
+        session: AuthSession,
+        personId: String,
+        existingAvatars: List<AvatarItem>,
+        imageBytes: ByteArray,
+    ): Result<List<AvatarItem>> = withContext(Dispatchers.IO) {
+        if (session.isDemo) return@withContext Result.success(existingAvatars)
+        runCatching {
+            val api = ApiClientFactory.regional(session.region)
+            // Remove existing server avatars first (matches official mobile client behavior)
+            for (old in existingAvatars) {
+                if (old.id > 0L) {
+                    runCatching { api.deleteAvatar(session.token, personId, old.id.toString()) }
+                }
+            }
+            val fileBody = imageBytes.toRequestBody("image/jpeg".toMediaType())
+            val part = MultipartBody.Part.createFormData("file", "avatar.jpg", fileBody)
+            val isDefaultBody = "true".toRequestBody("text/plain".toMediaType())
+            val resp = api.uploadAvatar(
+                token = session.token,
+                personId = personId,
+                file = part,
+                isDefault = isDefaultBody,
+            )
+            if (!resp.isSuccessful) {
+                error("HTTP ${resp.code()}")
+            }
+            runCatching { api.getAvatars(session.token, personId) }.getOrDefault(emptyList())
+        }
+    }
+
+    suspend fun deleteAllAvatars(
+        session: AuthSession,
+        personId: String,
+        existingAvatars: List<AvatarItem>,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (session.isDemo) return@withContext Result.success(Unit)
+        runCatching {
+            val api = ApiClientFactory.regional(session.region)
+            val serverList = if (existingAvatars.any { it.id > 0L }) {
+                existingAvatars
+            } else {
+                runCatching { api.getAvatars(session.token, personId) }.getOrDefault(emptyList())
+            }
+            for (av in serverList) {
+                if (av.id > 0L) {
+                    runCatching { api.deleteAvatar(session.token, personId, av.id.toString()) }
+                }
+            }
+            Unit
+        }
+    }
+
+    private data class PlannedTestLesson(
+        val lessonId: Long,
+        val dateIso: String,
+        val subjectId: Long,
+        val subjectName: String,
+        val label: String,
+    )
+
+    private suspend fun fetchWeekEventsWithControlWorks(
+        api: RegionalPortalApi,
+        token: String,
+        studentId: Long,
+        personId: String,
+        beginDate: String,
+        endDate: String,
+    ): List<ScheduleEvent> = coroutineScope {
+        val eventsJob = async {
+            runCatching {
+                api.getEvents(
+                    token = token,
+                    personId = personId,
+                    beginDate = beginDate,
+                    endDate = endDate,
+                ).response
+            }.onFailure { Log.w(TAG, "events failed: ${it.message}") }.getOrDefault(emptyList())
+        }
+
+        val testLessonsJob = async {
+            if (studentId <= 0L) emptyList()
+            else {
+                val raw = runCatching {
+                    api.getTestLessons(
+                        token = token,
+                        studentId = studentId,
+                        fromDate = beginDate,
+                        toDate = endDate,
+                        personId = personId,
+                        subsystem = "familyweb",
+                    )
+                }.getOrNull() ?: runCatching {
+                    api.getTestLessons(
+                        token = token,
+                        studentId = studentId,
+                        fromDate = beginDate,
+                        toDate = endDate,
+                        personId = personId,
+                        subsystem = "familymp",
+                    )
+                }.getOrNull()
+                parsePlannedTestLessons(raw)
+            }
+        }
+
+        val events = eventsJob.await()
+        val planned = testLessonsJob.await()
+        mergePlannedTestLessons(events, planned)
+    }
+
+    private fun parsePlannedTestLessons(raw: JsonElement?): List<PlannedTestLesson> {
+        if (raw == null || raw.isJsonNull) return emptyList()
+        val items = mutableListOf<JsonObject>()
+        fun collectObjects(el: JsonElement?) {
+            if (el == null || el.isJsonNull) return
+            when {
+                el.isJsonArray -> el.asJsonArray.forEach { collectObjects(it) }
+                el.isJsonObject -> {
+                    val o = el.asJsonObject
+                    var foundNestedList = false
+                    for (k in listOf("payload", "data", "items", "response", "lessons", "test_lessons", "days")) {
+                        val child = o.get(k)
+                        if (child != null && (child.isJsonArray || child.isJsonObject)) {
+                            foundNestedList = true
+                            collectObjects(child)
+                        }
+                    }
+                    if (!foundNestedList) items += o
+                }
+            }
+        }
+        collectObjects(raw)
+
+        val out = mutableListOf<PlannedTestLesson>()
+        for (o in items) {
+            val lessonId = o.longVal("schedule_item_id")
+                ?: o.longVal("lesson_id")
+                ?: o.longVal("event_id")
+                ?: o.longVal("id")
+                ?: 0L
+            val dateIso = (o.strVal("date") ?: o.strVal("lesson_date") ?: o.strVal("start_at") ?: o.strVal("begin_date"))
+                ?.take(10)
+                ?.takeIf { DateUtils.parseIsoDate(it) != null }
+                .orEmpty()
+            val subjectId = o.longVal("subject_id")
+                ?: o.getAsJsonObject("subject")?.longVal("id")
+                ?: 0L
+            val subjectName = o.strVal("subject_name")
+                ?: o.getAsJsonObject("subject")?.strVal("name")
+                ?: ""
+
+            val explicitLabels = ScheduleEvent.extractControlWorkLabels(
+                courseLessonType = o.get("course_lesson_type"),
+                lessonForm = o.get("lesson_form"),
+                lessonTypeNsi = o.get("lesson_type_nsi"),
+                control = o.get("control"),
+                controlFormName = o.strVal("control_form_name") ?: o.strVal("form_name") ?: o.strVal("type_name") ?: o.strVal("name") ?: o.strVal("title"),
+            )
+            val label = explicitLabels.firstOrNull() ?: "Контрольная работа"
+            if (lessonId > 0L || (dateIso.isNotBlank() && (subjectId > 0L || subjectName.isNotBlank()))) {
+                out += PlannedTestLesson(lessonId, dateIso, subjectId, subjectName, label)
+            }
+        }
+        return out
+    }
+
+    private fun mergePlannedTestLessons(
+        events: List<ScheduleEvent>,
+        planned: List<PlannedTestLesson>,
+    ): List<ScheduleEvent> {
+        if (events.isEmpty() || planned.isEmpty()) return events
+        return events.map { ev ->
+            val evDate = ev.startAt.take(10)
+            val matched = planned.filter { p ->
+                (p.lessonId > 0L && p.lessonId == ev.id) ||
+                    (p.dateIso.isNotBlank() && p.dateIso == evDate && (
+                        (p.subjectId > 0L && p.subjectId == ev.subjectId) ||
+                            (p.subjectName.isNotBlank() && !ev.subjectName.isNullOrBlank() &&
+                                PhotoScheduleParser.subjectsMatch(p.subjectName, ev.subjectName))
+                        ))
+            }
+            if (matched.isEmpty()) ev
+            else {
+                val combined = (ev.extraControlLabels.orEmpty() + matched.map { it.label }).distinct()
+                ev.copy(extraControlLabels = combined)
+            }
+        }
+    }
+
+    private fun JsonObject.strVal(key: String): String? =
+        get(key)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.longVal(key: String): Long? =
+        runCatching { get(key)?.takeIf { it.isJsonPrimitive }?.asLong }.getOrNull()
 
     suspend fun loadMarkDetails(
         session: AuthSession,

@@ -162,6 +162,17 @@ fun ScheduleScreen(
         viewModel.loadWeek(currentWeekMonday)
     }
 
+    // Background control-work enrichment for the currently viewed day (catches lesson_type_nsi / course_lesson_type
+    // even on regions where eventcalendar omits them)
+    val selectedDateIso = remember(selectedDate) { DateUtils.formatIso(selectedDate) }
+    val selectedWeekKey = remember(currentWeekMonday) { DateUtils.formatIso(currentWeekMonday) }
+    val selectedWeekLoaded = uiState.weekEventsMap.containsKey(selectedWeekKey)
+    LaunchedEffect(selectedDateIso, selectedWeekLoaded) {
+        if (selectedWeekLoaded) {
+            viewModel.enrichDayControlWorks(selectedDateIso)
+        }
+    }
+
     // Sync day pager when user swipes the top week strip directly
     LaunchedEffect(weekPagerState.settledPage) {
         val dayWeekPage = WEEK_PAGER_CENTER + Math.floorDiv(dayPagerState.currentPage - DAY_PAGER_CENTER, 7)
@@ -1200,6 +1211,9 @@ private fun LessonDetailSheet(
                                         }
                                     }
                                 }
+                            }
+                            if (info.controlWorkLabels.isNotEmpty()) {
+                                ControlWorkBadgesRow(info.controlWorkLabels)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

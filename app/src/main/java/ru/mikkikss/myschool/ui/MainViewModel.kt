@@ -1,15 +1,28 @@
 package ru.mikkikss.myschool.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.webkit.CookieManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
+import kotlin.math.min
 import ru.mikkikss.myschool.data.AppSettings
 import ru.mikkikss.myschool.data.AppSnapshot
 import ru.mikkikss.myschool.data.AuthExpiredException
@@ -82,6 +95,9 @@ data class MainUiState(
     val quarterRankings: Map<String, List<RankMember>> = emptyMap(),
     val quarterRankingFailed: Set<String> = emptySet(),
     val customSchedules: Map<String, CustomDaySchedule> = emptyMap(),
+    val customAvatars: Map<String, String> = emptyMap(),
+    val avatarUpdating: Boolean = false,
+    val avatarStatusMessage: String? = null,
 ) {
     val activeChild: StudentProfile?
         get() {
@@ -89,11 +105,23 @@ data class MainUiState(
             val idx = session?.childIndex ?: 0
             return kids.getOrNull(idx) ?: kids.firstOrNull()
         }
+
+    val activeAvatarModel: Any?
+        get() {
+            val personId = activeChild?.contingentGuid
+            val localPath = personId?.let { customAvatars[it] }
+            if (!localPath.isNullOrBlank()) {
+                val f = File(localPath)
+                if (f.exists() && f.length() > 0L) return f
+            }
+            return snapshot?.avatars?.firstOrNull { it.url.isNotBlank() }?.url
+        }
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val store = LocalStore(application)
     val repo = DiaryRepository(store)
+    private val enrichedControlDates = mutableSetOf<String>()
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -101,6 +129,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settings = store.loadSettings(),
             classmateNames = store.loadClassmateNames(),
             customSchedules = store.loadCustomSchedules(),
+            customAvatars = store.loadCustomAvatars(),
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -140,6 +169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshData(isBackground: Boolean = false) {
         val session = _uiState.value.session ?: return
         if (_uiState.value.isSyncing) return
+        enrichedControlDates.clear()
         _uiState.update { it.copy(isSyncing = true, syncError = if (isBackground) it.syncError else null) }
 
         viewModelScope.launch {
@@ -238,6 +268,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val updated = session.copy(childIndex = index)
         store.saveChildIndex(index)
         repo.clearMemoryCaches()
+        enrichedControlDates.clear()
         _uiState.update {
             it.copy(
                 session = updated,
@@ -253,12 +284,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MarkNotifier.cancel(getApplication())
         store.clearSession()
         repo.clearMemoryCaches()
+        enrichedControlDates.clear()
         runCatching { CookieManager.getInstance().removeAllCookies(null) }
         _uiState.update {
             MainUiState(
                 settings = it.settings,
                 classmateNames = it.classmateNames,
                 customSchedules = it.customSchedules,
+                customAvatars = it.customAvatars,
                 authError = errorMessage,
             )
         }
@@ -299,14 +332,218 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadWeek(monday: LocalDate) {
         val session = _uiState.value.session ?: return
-        val personId = _uiState.value.activeChild?.contingentGuid ?: return
+        val child = _uiState.value.activeChild ?: return
         val key = DateUtils.formatIso(monday)
         if (_uiState.value.weekEventsMap.containsKey(key)) return
 
         viewModelScope.launch {
-            repo.loadWeekEvents(session, personId, monday).onSuccess { events ->
+            repo.loadWeekEvents(session, child.studentId, child.contingentGuid, monday).onSuccess { events ->
                 _uiState.update { it.copy(weekEventsMap = it.weekEventsMap + (key to events)) }
             }
+        }
+    }
+
+    /**
+     * Background control-work enrichment for the currently viewed day:
+     * if eventcalendar / test_lessons did not include lesson_type_nsi or course_lesson_type,
+     * fetches cached lesson_schedule_items/{id} in parallel for that day's lessons and merges
+     * any control work labels (e.g. "Контрольная работа") right into weekEventsMap.
+     */
+    fun enrichDayControlWorks(dateIso: String) {
+        val session = _uiState.value.session ?: return
+        if (session.isDemo) return
+        val child = _uiState.value.activeChild ?: return
+        val date = DateUtils.parseIsoDate(dateIso) ?: return
+        val monKey = DateUtils.formatIso(DateUtils.mondayOf(date))
+        val weekEvents = _uiState.value.weekEventsMap[monKey] ?: return
+        val dayLessons = weekEvents.filter { it.isLesson && it.id > 0L && it.startAt.startsWith(dateIso) }
+        if (dayLessons.isEmpty()) return
+        if (!enrichedControlDates.add(dateIso)) return
+
+        viewModelScope.launch {
+            val foundByLessonId = coroutineScope {
+                dayLessons.map { ev ->
+                    async {
+                        val labels = repo.loadLessonDetails(session, ev.id, child.studentId)
+                            .getOrNull()
+                            ?.controlWorkLabels
+                            .orEmpty()
+                        ev.id to labels
+                    }
+                }.awaitAll().toMap().filterValues { it.isNotEmpty() }
+            }
+            if (foundByLessonId.isEmpty()) return@launch
+
+            _uiState.update { state ->
+                val curWeek = state.weekEventsMap[monKey] ?: return@update state
+                val updatedWeek = curWeek.map { ev ->
+                    val extra = foundByLessonId[ev.id]
+                    if (extra.isNullOrEmpty()) ev
+                    else ev.copy(extraControlLabels = (ev.extraControlLabels.orEmpty() + extra).distinct())
+                }
+                repo.weekCache[monKey] = updatedWeek
+                state.copy(weekEventsMap = state.weekEventsMap + (monKey to updatedWeek))
+            }
+        }
+    }
+
+    // --- User Avatar Management ---
+
+    fun clearAvatarStatus() {
+        _uiState.update { it.copy(avatarStatusMessage = null) }
+    }
+
+    fun updateUserAvatar(uri: Uri) {
+        val session = _uiState.value.session ?: return
+        val child = _uiState.value.activeChild ?: return
+        val personId = child.contingentGuid.ifBlank { child.studentId.toString() }
+        if (_uiState.value.avatarUpdating) return
+
+        _uiState.update { it.copy(avatarUpdating = true, avatarStatusMessage = null) }
+        viewModelScope.launch {
+            val prepared = withContext(Dispatchers.IO) {
+                runCatching { prepareAvatarBytes(uri) }
+            }
+            val bytes = prepared.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        avatarUpdating = false,
+                        avatarStatusMessage = "Не удалось прочитать выбранное фото",
+                    )
+                }
+                return@launch
+            }
+
+            // Save locally first for instant display everywhere
+            val localFile = File(store.avatarsDir, "avatar_${personId}_${System.currentTimeMillis()}.jpg")
+            withContext(Dispatchers.IO) {
+                FileOutputStream(localFile).use { it.write(bytes) }
+            }
+            val updatedAvatarsMap = store.saveCustomAvatar(personId, localFile.absolutePath)
+            _uiState.update { it.copy(customAvatars = updatedAvatarsMap) }
+
+            if (session.isDemo) {
+                _uiState.update {
+                    it.copy(
+                        avatarUpdating = false,
+                        avatarStatusMessage = "Аватарка обновлена",
+                    )
+                }
+                return@launch
+            }
+
+            // Try syncing to MySchool server as well
+            val serverRes = repo.uploadAvatar(
+                session = session,
+                personId = child.contingentGuid,
+                existingAvatars = _uiState.value.snapshot?.avatars.orEmpty(),
+                imageBytes = bytes,
+            )
+            serverRes.onSuccess { freshAvatars ->
+                _uiState.update { st ->
+                    val updatedSnap = st.snapshot?.copy(avatars = freshAvatars)
+                    if (updatedSnap != null) store.saveSnapshot(updatedSnap)
+                    st.copy(
+                        snapshot = updatedSnap ?: st.snapshot,
+                        avatarUpdating = false,
+                        avatarStatusMessage = "Аватарка обновлена и синхронизирована с Моей школой",
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        avatarUpdating = false,
+                        avatarStatusMessage = "Аватарка сохранена в приложении",
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeUserAvatar() {
+        val session = _uiState.value.session ?: return
+        val child = _uiState.value.activeChild ?: return
+        val personId = child.contingentGuid.ifBlank { child.studentId.toString() }
+        if (_uiState.value.avatarUpdating) return
+
+        _uiState.update { it.copy(avatarUpdating = true, avatarStatusMessage = null) }
+        val updatedMap = store.saveCustomAvatar(personId, null)
+        _uiState.update { it.copy(customAvatars = updatedMap) }
+
+        viewModelScope.launch {
+            if (!session.isDemo && child.contingentGuid.isNotBlank()) {
+                repo.deleteAllAvatars(
+                    session = session,
+                    personId = child.contingentGuid,
+                    existingAvatars = _uiState.value.snapshot?.avatars.orEmpty(),
+                )
+            }
+            _uiState.update { st ->
+                val updatedSnap = st.snapshot?.copy(avatars = emptyList())
+                if (updatedSnap != null) store.saveSnapshot(updatedSnap)
+                st.copy(
+                    snapshot = updatedSnap ?: st.snapshot,
+                    avatarUpdating = false,
+                    avatarStatusMessage = "Аватарка удалена",
+                )
+            }
+        }
+    }
+
+    private fun prepareAvatarBytes(uri: Uri): ByteArray {
+        val cr = getApplication<Application>().contentResolver
+        val rawBytes = cr.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("Пустой файл")
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        val minSideOrig = min(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (minSideOrig / (sample * 2) >= 512) sample *= 2
+        val decodedRaw = BitmapFactory.decodeByteArray(
+            rawBytes,
+            0,
+            rawBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: error("Не удалось декодировать изображение")
+        val exifDeg = runCatching {
+            when (ExifInterface(ByteArrayInputStream(rawBytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        }.getOrDefault(0f)
+        val decoded = if (exifDeg != 0f) {
+            val m = Matrix().apply { postRotate(exifDeg) }
+            val rotated = Bitmap.createBitmap(decodedRaw, 0, 0, decodedRaw.width, decodedRaw.height, m, true)
+            if (rotated !== decodedRaw && !decodedRaw.isRecycled) decodedRaw.recycle()
+            rotated
+        } else {
+            decodedRaw
+        }
+        return try {
+            val side = min(decoded.width, decoded.height).coerceAtLeast(1)
+            val x0 = (decoded.width - side) / 2
+            val y0 = (decoded.height - side) / 2
+            val square = Bitmap.createBitmap(decoded, x0, y0, side, side)
+            val targetSize = min(side, 512)
+            val finalBmp = if (targetSize != side) {
+                Bitmap.createScaledBitmap(square, targetSize, targetSize, true)
+            } else {
+                square
+            }
+            try {
+                ByteArrayOutputStream().use { out ->
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    out.toByteArray()
+                }
+            } finally {
+                if (finalBmp !== square && !finalBmp.isRecycled) finalBmp.recycle()
+                if (square !== decoded && !square.isRecycled) square.recycle()
+            }
+        } finally {
+            if (!decoded.isRecycled) decoded.recycle()
         }
     }
 

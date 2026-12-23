@@ -1,6 +1,8 @@
 package ru.mikkikss.myschool.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,22 +29,29 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FamilyRestroom
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SupervisorAccount
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,7 +80,7 @@ import ru.mikkikss.myschool.ui.MainViewModel
 import ru.mikkikss.myschool.ui.components.RankingMemberRow
 import ru.mikkikss.myschool.ui.theme.Palette
 
-private enum class ProfileSheet { PERSONAL, REPRESENTATIVES, CLASS, GROUPS, TEACHERS, SCHOOL, SWITCH_CHILD, ABOUT }
+private enum class ProfileSheet { AVATAR, PERSONAL, REPRESENTATIVES, CLASS, GROUPS, TEACHERS, SCHOOL, SWITCH_CHILD, ABOUT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,10 +89,15 @@ fun ProfileScreen(
     viewModel: MainViewModel,
 ) {
     val child = uiState.activeChild ?: return
-    val avatarUrl = uiState.snapshot?.avatars?.firstOrNull()?.url
+    val avatarModel = uiState.activeAvatarModel
     val bgColor = MaterialTheme.colorScheme.background
     val cardColor = MaterialTheme.colorScheme.surfaceContainer
     var openedSheet by remember { mutableStateOf<ProfileSheet?>(null) }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            viewModel.updateUserAvatar(uri)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -164,35 +178,82 @@ fun ProfileScreen(
                 }
             }
 
-            // Central overlapping avatar circle
+            // Central overlapping avatar circle (clickable to change avatar)
             Box(
-                modifier = Modifier
-                    .size(92.dp)
-                    .clip(CircleShape)
-                    .background(Palette.AvatarBlue)
-                    .border(4.dp, bgColor, CircleShape),
+                modifier = Modifier.size(92.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!avatarUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = avatarUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Text(
-                        text = child.initials,
-                        color = Color.White,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold,
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .clip(CircleShape)
+                        .background(Palette.AvatarBlue)
+                        .border(4.dp, bgColor, CircleShape)
+                        .clickable {
+                            viewModel.clearAvatarStatus()
+                            openedSheet = ProfileSheet.AVATAR
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (avatarModel != null) {
+                        AsyncImage(
+                            model = avatarModel,
+                            contentDescription = "Аватарка профиля",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = child.initials,
+                            color = Color.White,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    if (uiState.avatarUpdating) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(26.dp),
+                                strokeWidth = 2.5.dp,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Palette.AccentBlue)
+                        .border(2.5.dp, bgColor, CircleShape)
+                        .clickable {
+                            viewModel.clearAvatarStatus()
+                            openedSheet = ProfileSheet.AVATAR
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.PhotoCamera,
+                        contentDescription = "Сменить аватарку",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
         }
 
-        // Group 1: Personal & Representatives
+        // Group 1: Personal, Avatar & Representatives
         ProfileGroupCard {
+            ProfileMenuRow("Сменить аватарку", null, Icons.Rounded.PhotoCamera, Palette.AccentBlue) {
+                viewModel.clearAvatarStatus()
+                openedSheet = ProfileSheet.AVATAR
+            }
             ProfileMenuRow("Личные данные", null, Icons.Rounded.Person, Color(0xFF4F8BFF)) {
                 openedSheet = ProfileSheet.PERSONAL
             }
@@ -259,6 +320,11 @@ fun ProfileScreen(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             when (sheet) {
+                ProfileSheet.AVATAR -> AvatarEditorSheet(
+                    uiState = uiState,
+                    onPickPhoto = { avatarPicker.launch("image/*") },
+                    onRemovePhoto = { viewModel.removeUserAvatar() },
+                )
                 ProfileSheet.PERSONAL -> PersonalDataSheet(uiState)
                 ProfileSheet.REPRESENTATIVES -> RepresentativesSheet(uiState)
                 ProfileSheet.CLASS -> ClassSheet(uiState, viewModel)
@@ -267,6 +333,121 @@ fun ProfileScreen(
                 ProfileSheet.SCHOOL -> SchoolInfoSheet(uiState)
                 ProfileSheet.SWITCH_CHILD -> SwitchChildSheet(uiState, viewModel) { openedSheet = null }
                 ProfileSheet.ABOUT -> AboutSectionContent()
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvatarEditorSheet(
+    uiState: MainUiState,
+    onPickPhoto: () -> Unit,
+    onRemovePhoto: () -> Unit,
+) {
+    val child = uiState.activeChild ?: return
+    val avatarModel = uiState.activeAvatarModel
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = "Фото профиля",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Box(
+            modifier = Modifier
+                .size(116.dp)
+                .clip(CircleShape)
+                .background(Palette.AvatarBlue)
+                .clickable(enabled = !uiState.avatarUpdating) { onPickPhoto() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (avatarModel != null) {
+                AsyncImage(
+                    model = avatarModel,
+                    contentDescription = "Текущая аватарка",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = child.initials,
+                    color = Color.White,
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (uiState.avatarUpdating) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(32.dp),
+                        strokeWidth = 3.dp,
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+
+        uiState.avatarStatusMessage?.let { status ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Palette.MarkFive.copy(alpha = 0.14f),
+            ) {
+                Text(
+                    text = status,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Palette.MarkFive,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        Button(
+            onClick = onPickPhoto,
+            enabled = !uiState.avatarUpdating,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Palette.AccentBlue),
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+        ) {
+            Icon(Icons.Rounded.Image, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (uiState.avatarUpdating) "Загружаем…" else "Выбрать фото из галереи",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+        }
+
+        if (avatarModel != null) {
+            OutlinedButton(
+                onClick = onRemovePhoto,
+                enabled = !uiState.avatarUpdating,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Rounded.Delete, contentDescription = null, tint = Palette.MarkTwo, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Удалить аватарку",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Palette.MarkTwo,
+                )
             }
         }
     }
