@@ -108,8 +108,9 @@ data class MainUiState(
 
     val activeAvatarModel: Any?
         get() {
-            val personId = activeChild?.contingentGuid
-            val localPath = personId?.let { customAvatars[it] }
+            val child = activeChild
+            val personKey = child?.contingentGuid?.ifBlank { child.studentId.toString() }
+            val localPath = personKey?.let { customAvatars[it] }
             if (!localPath.isNullOrBlank()) {
                 val f = File(localPath)
                 if (f.exists() && f.length() > 0L) return f

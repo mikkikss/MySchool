@@ -42,7 +42,7 @@ interface RegionalPortalApi {
         @Query("person_ids") personId: String,
         @Query("begin_date") beginDate: String,
         @Query("end_date") endDate: String,
-        @Query("expand") expand: String = "homework,marks,materials,absence_reason_id,nonattendance_reason_id",
+        @Query("expand") expand: String? = "homework,marks,absence_reason_id,nonattendance_reason_id",
         @Header("X-Mes-Subsystem") subsystem: String = SUBSYSTEM_FAMILY,
         @Header("X-Mes-Role") role: String = "student",
         @Header("Client-Type") clientType: String = CLIENT_TYPE_MOBILE,

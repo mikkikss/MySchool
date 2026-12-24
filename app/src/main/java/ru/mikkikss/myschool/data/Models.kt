@@ -535,7 +535,9 @@ data class LessonDetails(
     @SerializedName("course_lesson_type") val courseLessonType: JsonElement? = null,
     @SerializedName("lesson_type_nsi") val lessonTypeNsi: JsonElement? = null,
     @SerializedName("lesson_form") val lessonForm: JsonElement? = null,
+    @SerializedName("lesson_education_type") val lessonEducationType: JsonElement? = null,
     @SerializedName("control") val control: JsonElement? = null,
+    @SerializedName("evaluation") val evaluation: JsonElement? = null,
     @SerializedName("comment") val comment: Any? = null,
     @SerializedName("teacher") val teacher: TeacherInfo? = null,
     @SerializedName("marks") val marks: List<EventMark> = emptyList(),
@@ -558,7 +560,9 @@ data class LessonDetails(
             courseLessonType = courseLessonType,
             lessonForm = lessonForm,
             lessonTypeNsi = lessonTypeNsi,
+            lessonEducationType = lessonEducationType,
             control = control,
+            activities = evaluation,
             marks = marks,
         )
 }
@@ -670,7 +674,7 @@ data class ClassmateUser(
 }
 
 data class AvatarItem(
-    @SerializedName("id") val id: Long = 0L,
+    @SerializedName("id") val id: String? = null,
     @SerializedName("url") val url: String = "",
     @SerializedName("is_default") val isDefault: Boolean = false,
 )

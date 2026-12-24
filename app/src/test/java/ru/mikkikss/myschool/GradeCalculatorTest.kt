@@ -384,6 +384,12 @@ class GradeCalculatorTest {
         )
         assertEquals(listOf("Проверочная работа"), detailsWithNsi.controlWorkLabels)
 
+        // Ensure AvatarItem accepts both numeric and UUID string IDs
+        val avNum = Gson().fromJson("""{"id":98765,"url":"https://example.com/a.jpg","is_default":true}""", ru.mikkikss.myschool.data.AvatarItem::class.java)
+        assertEquals("98765", avNum.id)
+        val avStr = Gson().fromJson("""{"id":"abc-123","url":"https://example.com/b.jpg"}""", ru.mikkikss.myschool.data.AvatarItem::class.java)
+        assertEquals("abc-123", avStr.id)
+
         assertEquals(4, LocalOcrProfile.entries.size)
         assertEquals(LocalOcrProfile.LITE, LocalOcrProfile.fromId("lite"))
         assertEquals(LocalOcrProfile.BALANCED, LocalOcrProfile.fromId("unknown"))

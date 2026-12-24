@@ -166,9 +166,9 @@ fun ScheduleScreen(
     // even on regions where eventcalendar omits them)
     val selectedDateIso = remember(selectedDate) { DateUtils.formatIso(selectedDate) }
     val selectedWeekKey = remember(currentWeekMonday) { DateUtils.formatIso(currentWeekMonday) }
-    val selectedWeekLoaded = uiState.weekEventsMap.containsKey(selectedWeekKey)
-    LaunchedEffect(selectedDateIso, selectedWeekLoaded) {
-        if (selectedWeekLoaded) {
+    val selectedWeekEvents = uiState.weekEventsMap[selectedWeekKey]
+    LaunchedEffect(selectedDateIso, selectedWeekEvents?.size, uiState.snapshot?.syncedAtMs) {
+        if (!selectedWeekEvents.isNullOrEmpty()) {
             viewModel.enrichDayControlWorks(selectedDateIso)
         }
     }
