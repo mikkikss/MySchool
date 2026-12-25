@@ -65,6 +65,23 @@ class GradeCalculatorTest {
         val advice = GradeCalculator.buildAdvice(grades, 0.60f)
         assertTrue(advice.isAchieved)
         assertTrue(advice.detail.contains("2 четвёрки"))
+
+        // Real English 3.67 -> +3 -> 3.62 case at threshold x.60
+        val eng = listOf(5, 5, 5, 2, 3, 4, 3, 3, 3, 4, 3, 4).map { WeightedGrade(it) }
+        assertEquals(4.0 / 12.0 + 3.3333333333, GradeCalculator.weightedAverage(eng), 0.001)
+        val adv1 = GradeCalculator.buildAdvice(eng, 0.60f)
+        assertTrue(adv1.detail.contains("можно ещё 1 тройку"))
+        assertTrue(adv1.detail.contains("двойка снизит до 3"))
+
+        // Weight x2 leaves 0 threes safe at 3.67
+        assertEquals(0, GradeCalculator.safetyMargin(eng, 4, 0.60f, dropGradeValue = 3, dropGradeWeight = 2))
+        val adv1W2 = GradeCalculator.buildAdvice(eng, 0.60f, selectedWeight = 2)
+        assertTrue(adv1W2.detail.contains("Запаса нет (×2)"))
+
+        val engPlus3 = eng + WeightedGrade(3)
+        val adv2 = GradeCalculator.buildAdvice(engPlus3, 0.60f)
+        assertTrue(adv2.detail.contains("Запаса нет"))
+        assertTrue(adv2.detail.contains("снизит до 3"))
     }
 
     @Test
@@ -457,5 +474,26 @@ class GradeCalculatorTest {
             canBridgeRows = { _, _ -> true },
         )
         assertEquals(listOf(0), singleBanner)
+
+        // Saturday 26.12 short banners & class hour OCR cleanup
+        val (linS, linR) = LocalScheduleOcrEngine.parseMergedBandText("Линейка, спортзал")
+        assertEquals("Линейка", linS)
+        assertEquals("Спортзал", linR)
+
+        val (linS2, linR2) = LocalScheduleOcrEngine.parseMergedBandText("Линейка,спортал")
+        assertEquals("Линейка", linS2)
+        assertEquals("Спортзал", linR2)
+
+        val (clS, clR) = LocalScheduleOcrEngine.parseMergedBandText("Уборка кабинетов")
+        assertEquals("Уборка кабинетов", clS)
+        assertEquals("", clR)
+
+        assertEquals("Классный час", LocalScheduleOcrEngine.cleanOcrSubject("Клчас]"))
+        assertEquals("Классный час", LocalScheduleOcrEngine.cleanOcrSubject("Кл.час"))
+        assertEquals("Классный час", LocalScheduleOcrEngine.cleanOcrSubject("KLч"))
+        assertEquals("Классный час", LocalScheduleOcrEngine.cleanOcrSubject("Клчк"))
+        assertEquals("08:00" to "08:40", LocalScheduleOcrEngine.parseOcrTimeRange("08.00-03.40"))
+        assertEquals("Актовый зал", LocalScheduleOcrEngine.cleanOcrRoom("АЗ"))
+        assertEquals("Спортзал", LocalScheduleOcrEngine.cleanOcrRoom("спортал"))
     }
 }

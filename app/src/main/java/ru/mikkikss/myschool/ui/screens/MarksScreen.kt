@@ -1253,18 +1253,19 @@ private fun SubjectCalculatorSheet(
                         color = if (advice.isAchieved) Palette.MarkFive else MaterialTheme.colorScheme.onSurface,
                     )
                 }
+                val noMargin = advice.detail.contains("Запаса нет")
                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(
                         Icons.Rounded.Shield,
                         contentDescription = null,
-                        tint = Palette.AccentBlue,
+                        tint = if (noMargin) Palette.MarkThree else Palette.AccentBlue,
                         modifier = Modifier.padding(top = 2.dp).size(16.dp),
                     )
                     Text(
                         text = advice.detail,
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (noMargin) Palette.MarkThree else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

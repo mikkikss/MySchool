@@ -89,7 +89,7 @@ object GradeCalculator {
     }
 
     /**
-     * How many lower grades of [dropGradeValue] (weight 1) a student can safely receive
+     * How many lower grades of [dropGradeValue] (with [dropGradeWeight]) a student can safely receive
      * while keeping [currentFinalGrade].
      */
     fun safetyMargin(
@@ -97,11 +97,13 @@ object GradeCalculator {
         currentFinalGrade: Int,
         thresholdFraction: Float,
         dropGradeValue: Int = currentFinalGrade - 1,
+        dropGradeWeight: Int = 1,
     ): Int {
         if (grades.isEmpty() || currentFinalGrade !in 3..5) return 0
         if (dropGradeValue >= currentFinalGrade) return 0
         val threshold = normalizeThreshold(thresholdFraction)
         val minAvg = (currentFinalGrade - 1) + threshold
+        val w = dropGradeWeight.coerceAtLeast(1)
 
         var sum = 0.0
         var totalW = 0
@@ -112,7 +114,7 @@ object GradeCalculator {
         }
         if (totalW == 0 || sum / totalW + EPS < minAvg) return 0
 
-        val raw = (sum - minAvg * totalW) / (minAvg - dropGradeValue)
+        val raw = (sum - minAvg * totalW) / (w * (minAvg - dropGradeValue))
         return floor(raw + EPS).toInt().coerceAtLeast(0)
     }
 
@@ -131,13 +133,18 @@ object GradeCalculator {
         }
         val avg = weightedAverage(grades)
         val predicted = predictFinalGrade(avg, thresholdFraction)
+        val wTag = if (selectedWeight > 1) " (×$selectedWeight)" else ""
 
         if (predicted >= 5) {
-            val margin4 = safetyMargin(grades, 5, thresholdFraction, 4)
+            val margin4 = safetyMargin(grades, 5, thresholdFraction, 4, selectedWeight)
+            val margin3 = safetyMargin(grades, 5, thresholdFraction, 3, selectedWeight)
             val detail = if (margin4 > 0) {
-                "Запас: можно получить ${pluralGrade(margin4, 4)} — пятёрка сохранится"
+                buildString {
+                    append("Запас$wTag: можно ещё ${pluralGrade(margin4, 4)} — пятёрка сохранится")
+                    if (margin3 == 0) append("\nТройка сразу снизит итог до 4")
+                }
             } else {
-                "Держись на грани: следующая четвёрка снизит итог до 4"
+                "Запаса нет$wTag: следующая четвёрка снизит итог до 4"
             }
             return GoalAdvice(
                 targetGrade = 5,
@@ -160,18 +167,28 @@ object GradeCalculator {
             "Сейчас выходит $predicted"
         }
 
-        val parts = mutableListOf<String>()
+        val lines = mutableListOf<String>()
         if (needed4 != null && needed4 != needed5) {
-            parts += "Или ${pluralGrade(needed4, 4)}$weightSuffix"
+            lines += "Или ${pluralGrade(needed4, 4)}$weightSuffix"
         }
         if (predicted >= 3) {
             val dropVal = predicted - 1
-            val safe = safetyMargin(grades, predicted, thresholdFraction, dropVal)
-            if (safe > 0) {
-                parts += "Запас до снижения: ${pluralGrade(safe, dropVal)}"
+            val safe = safetyMargin(grades, predicted, thresholdFraction, dropVal, selectedWeight)
+            val safe2 = if (dropVal > 2) {
+                safetyMargin(grades, predicted, thresholdFraction, 2, selectedWeight)
+            } else safe
+            lines += if (safe > 0) {
+                val extra = if (dropVal == 3 && safe2 == 0) " • двойка снизит до 3" else ""
+                "Запас$wTag: можно ещё ${pluralGrade(safe, dropVal)} — $predicted сохранится$extra"
+            } else {
+                if (dropVal == 3) {
+                    "Запаса нет$wTag: следующая тройка или двойка снизит до 3"
+                } else {
+                    "Запаса нет$wTag: следующая двойка снизит до 2"
+                }
             }
         }
-        val detail = parts.joinToString(" • ").ifBlank {
+        val detail = lines.joinToString("\n").ifBlank {
             "Добавь будущие оценки ниже, чтобы проверить прогноз"
         }
 
