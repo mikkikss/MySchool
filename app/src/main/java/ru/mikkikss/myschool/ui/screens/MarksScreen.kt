@@ -1319,17 +1319,47 @@ private fun SubjectCalculatorSheet(
                                         selectedUid = if (isSel) null else g.uid
                                     },
                                 )
-                                if (g.isSimulated || g.isEdited) {
+                                if (g.isSimulated) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .size(14.dp)
+                                            .size(24.dp)
                                             .clip(CircleShape)
-                                            .background(if (g.isSimulated) Palette.AccentBlue else Palette.MarkThree),
+                                            .clickable {
+                                                val liveIdx = editableGrades.indexOfFirst { it.uid == g.uid && !it.isRemoved }
+                                                if (liveIdx >= 0) {
+                                                    editableGrades[liveIdx] = editableGrades[liveIdx].copy(isRemoved = true)
+                                                }
+                                                if (selectedUid == g.uid) selectedUid = null
+                                            },
+                                        contentAlignment = Alignment.TopEnd,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(17.dp)
+                                                .clip(CircleShape)
+                                                .background(Palette.AccentBlue),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Удалить оценку",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(11.dp),
+                                            )
+                                        }
+                                    }
+                                } else if (g.isEdited) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(Palette.MarkThree),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
-                                            imageVector = if (g.isSimulated) Icons.Rounded.Close else Icons.Rounded.Edit,
+                                            imageVector = Icons.Rounded.Edit,
                                             contentDescription = null,
                                             tint = Color.White,
                                             modifier = Modifier.size(9.dp),
