@@ -291,3 +291,78 @@ object LessonTimeHelper {
         }
     }
 }
+
+data class HolidayRange(
+    val title: String,
+    val start: LocalDate,
+    val end: LocalDate,
+) {
+    val daysCount: Int get() = (ChronoUnit.DAYS.between(start, end).toInt() + 1).coerceAtLeast(1)
+}
+
+object HolidayRangeHelper {
+    /**
+     * Groups individual ISO holiday dates ("2026-12-31" -> "Зимние каникулы") into contiguous
+     * ranges so the user sees clean spans like "31 дек — 10 янв • Зимние каникулы".
+     */
+    fun groupRanges(holidayDates: Map<String, String>): List<HolidayRange> {
+        val parsed = holidayDates.entries
+            .mapNotNull { (iso, label) ->
+                val d = DateUtils.parseIsoDate(iso) ?: return@mapNotNull null
+                val title = label.trim().ifBlank { "Каникулы" }
+                d to title
+            }
+            .sortedBy { it.first }
+        if (parsed.isEmpty()) return emptyList()
+
+        val out = mutableListOf<HolidayRange>()
+        var curStart = parsed[0].first
+        var curEnd = parsed[0].first
+        var curTitle = parsed[0].second
+
+        for (i in 1 until parsed.size) {
+            val (d, title) = parsed[i]
+            val contiguous = d == curEnd.plusDays(1)
+            val sameGroup = title.equals(curTitle, ignoreCase = true) ||
+                (title.contains("каникул", true) && curTitle.contains("каникул", true))
+            if (contiguous && sameGroup) {
+                curEnd = d
+                if (curTitle.equals("Каникулы", true) && !title.equals("Каникулы", true)) {
+                    curTitle = title
+                }
+            } else {
+                out += HolidayRange(curTitle, curStart, curEnd)
+                curStart = d
+                curEnd = d
+                curTitle = title
+            }
+        }
+        out += HolidayRange(curTitle, curStart, curEnd)
+        return out
+    }
+}
+
+object FinalsReportFormatter {
+    fun formatFinalsReport(
+        rows: List<Triple<String, List<String>, String>>, // (subjectName, quarterMarks, yearMark)
+        yearAvg: Double,
+    ): String = buildString {
+        append("Итоговые оценки за год")
+        if (yearAvg > 0.0) append(" • ср. ${GradeCalculator.formatAverage(yearAvg)}")
+        append("\n\n")
+        rows.forEach { (subj, quarters, year) ->
+            val qStr = quarters.mapIndexedNotNull { idx, v ->
+                if (v.isBlank()) null else "${idx + 1}ч:$v"
+            }.joinToString(" ")
+            append("$subj: ")
+            if (year.isNotBlank()) append("год $year")
+            if (qStr.isNotBlank()) {
+                if (year.isNotBlank()) append(" (")
+                append(qStr)
+                if (year.isNotBlank()) append(")")
+            }
+            append("\n")
+        }
+    }.trim()
+}
+

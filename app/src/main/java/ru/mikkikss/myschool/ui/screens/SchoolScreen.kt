@@ -75,6 +75,8 @@ import ru.mikkikss.myschool.data.AttendanceRecord
 import ru.mikkikss.myschool.data.BuffetItem
 import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.GradeCalculator
+import ru.mikkikss.myschool.data.HolidayRange
+import ru.mikkikss.myschool.data.HolidayRangeHelper
 import ru.mikkikss.myschool.data.RankHistoryPoint
 import ru.mikkikss.myschool.data.ScheduleEvent
 import ru.mikkikss.myschool.data.SchoolVisitDay
@@ -128,7 +130,7 @@ fun SchoolScreen(
     uiState: MainUiState,
     viewModel: MainViewModel,
 ) {
-    val today = remember { DateUtils.today() }
+    val today = DateUtils.today()
     val todayIso = remember(today) { DateUtils.formatIso(today) }
     val snap = uiState.snapshot
     val subjects = snap?.subjectMarks.orEmpty()
@@ -240,6 +242,15 @@ fun SchoolScreen(
         }
     }
     val currentWindow = remember(periodWindows) { periodWindows.firstOrNull { it.isCurrent } }
+    val holidayRanges = remember(snap?.holidayDates) {
+        HolidayRangeHelper.groupRanges(snap?.holidayDates.orEmpty())
+    }
+    val activeHolidayRange = remember(holidayRanges, today) {
+        holidayRanges.firstOrNull { !today.isBefore(it.start) && !today.isAfter(it.end) }
+    }
+    val upcomingHolidayRanges = remember(holidayRanges, today) {
+        holidayRanges.filter { !it.end.isBefore(today) }
+    }
 
     val rankHistory = snap?.rankHistory.orEmpty()
     val notifications = snap?.notifications.orEmpty()
@@ -378,7 +389,7 @@ fun SchoolScreen(
             }
         }
 
-        // Current Quarter Progress & Holidays countdown
+        // Current Quarter Progress or Active Vacation Card
         if (currentWindow != null) {
             item {
                 Card(
@@ -413,6 +424,49 @@ fun SchoolScreen(
                             progress = { currentWindow.progress },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
                             color = Palette.MarkFive,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        )
+                    }
+                }
+            }
+        } else if (activeHolidayRange != null) {
+            item {
+                val daysLeft = ChronoUnit.DAYS.between(today, activeHolidayRange.end).toInt().coerceAtLeast(0)
+                val passed = ChronoUnit.DAYS.between(activeHolidayRange.start, today).toInt().coerceAtLeast(0)
+                val progress = ((passed + 1).toFloat() / activeHolidayRange.daysCount.toFloat()).coerceIn(0f, 1f)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { openedExtraSheet = SchoolExtraSheet.PERIODS },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Palette.MarkTwo.copy(alpha = 0.12f)),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.DateRange, null, tint = Palette.MarkTwo, modifier = Modifier.size(18.dp))
+                                Text(activeHolidayRange.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Palette.MarkTwo)
+                            }
+                            Text(
+                                text = if (daysLeft > 0) "ещё $daysLeft дн. • до ${DateUtils.shortDay(activeHolidayRange.end)}"
+                                else "последний день",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Palette.MarkTwo,
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                            color = Palette.MarkTwo,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         )
                     }
@@ -676,7 +730,7 @@ fun SchoolScreen(
             when (sheet) {
                 SchoolExtraSheet.EVENTS -> EventsFeedSheet(notifications)
                 SchoolExtraSheet.VISITS -> VisitsAndAttendanceSheet(visits, attendance, weekAbsences)
-                SchoolExtraSheet.PERIODS -> QuartersCalendarSheet(periodWindows)
+                SchoolExtraSheet.PERIODS -> QuartersCalendarSheet(periodWindows, upcomingHolidayRanges)
                 SchoolExtraSheet.BUFFET -> BuffetMenuSheet(buffetMenu)
                 SchoolExtraSheet.RANK_HISTORY -> RankDynamicsSheet(
                     history = rankHistory,
@@ -1468,14 +1522,17 @@ private fun VisitsAndAttendanceSheet(
 }
 
 @Composable
-private fun QuartersCalendarSheet(windows: List<PeriodWindow>) {
+private fun QuartersCalendarSheet(
+    windows: List<PeriodWindow>,
+    holidays: List<HolidayRange>,
+) {
     LazyColumn(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 560.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 600.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Text("Учебные периоды", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Учебные периоды и каникулы", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
         items(windows) { w ->
             Card(
@@ -1505,6 +1562,47 @@ private fun QuartersCalendarSheet(windows: List<PeriodWindow>) {
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Palette.AccentBlueSoft,
+                        )
+                    }
+                }
+            }
+        }
+        if (holidays.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "КАНИКУЛЫ И ПРАЗДНИКИ",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            items(holidays, key = { "${it.start}_${it.title}" }) { h ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Palette.MarkTwo.copy(alpha = 0.10f)),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(h.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Palette.MarkTwo)
+                            if (h.daysCount > 1) {
+                                Text("${h.daysCount} дн.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (h.start == h.end) DateUtils.shortDay(h.start)
+                            else "${DateUtils.shortDay(h.start)} — ${DateUtils.shortDay(h.end)}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }

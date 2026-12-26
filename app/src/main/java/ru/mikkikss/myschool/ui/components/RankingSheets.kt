@@ -133,7 +133,7 @@ fun RankingMemberRow(
                     if (resolved.isSelf) {
                         Surface(shape = RoundedCornerShape(6.dp), color = Palette.AccentBlue) {
                             Text(
-                                text = "Вы",
+                                text = "Ты",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,

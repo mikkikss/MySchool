@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.mikkikss.myschool.data.DateMark
 import ru.mikkikss.myschool.data.DateUtils
+import ru.mikkikss.myschool.data.FinalsReportFormatter
 import ru.mikkikss.myschool.data.GradeCalculator
 import ru.mikkikss.myschool.data.GradeCalculator.WeightedGrade
 import ru.mikkikss.myschool.data.GradeItem
@@ -344,7 +345,17 @@ private fun MarksBySubjectTab(
                 Text("Оценок пока нет", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else if (showFinals) {
-            FinalsTable(subjects = subjects, periods = periods, threshold = threshold)
+            FinalsTable(
+                subjects = subjects,
+                periods = periods,
+                threshold = threshold,
+                onSubjectClick = { subj ->
+                    val latest = subj.periods?.lastOrNull { it.marks.isNotEmpty() } ?: subj.periods?.lastOrNull()
+                    if (latest != null) {
+                        onCalcClick(CalcTarget(subj.subjectName, latest.title, GradeCalculator.fromGradeItems(latest.marks)))
+                    }
+                },
+            )
         } else {
             val context = LocalContext.current
             val activePeriodTitle = periods.getOrNull(selectedIdx)
@@ -648,12 +659,108 @@ private fun FinalsTable(
     subjects: List<SubjectMarks>,
     periods: List<String>,
     threshold: Float,
+    onSubjectClick: (SubjectMarks) -> Unit,
 ) {
+    val context = LocalContext.current
     val romans = listOf("I", "II", "III", "IV")
+    val computedRows = remember(subjects, periods, threshold) {
+        subjects.sortedBy { it.subjectName }.map { subj ->
+            val periodFinals = periods.take(4).map { title ->
+                val p = subj.periods?.firstOrNull { it.title.trim() == title }
+                val fixed = p?.fixedValue?.takeIf { it.isNotBlank() }
+                if (fixed != null) fixed to true
+                else {
+                    val w = p?.let { GradeCalculator.fromGradeItems(it.marks) }.orEmpty()
+                    val pred = if (w.isNotEmpty()) GradeCalculator.predictFinalGrade(GradeCalculator.weightedAverage(w), threshold) else 0
+                    (if (pred > 0) pred.toString() else "") to false
+                }
+            }
+            val numericFinals = periodFinals.mapNotNull { it.first.toIntOrNull() }
+            val yearText = subj.yearMark?.takeIf { it.isNotBlank() }
+                ?: if (numericFinals.isNotEmpty()) GradeCalculator.predictFinalGrade(numericFinals.average(), threshold).toString() else ""
+            val yearFixed = !subj.yearMark.isNullOrBlank()
+            Triple(subj, periodFinals, yearText to yearFixed)
+        }
+    }
+    val yearNumbers = remember(computedRows) { computedRows.mapNotNull { it.third.first.toIntOrNull() } }
+    val yearAvg = remember(yearNumbers) { if (yearNumbers.isNotEmpty()) yearNumbers.average() else 0.0 }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
+        if (yearNumbers.isNotEmpty()) {
+            item(key = "finals_summary") {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text("Итоговый балл (год)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = GradeCalculator.formatAverage(yearAvg),
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Palette.averageColor(yearAvg),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val reportRows = computedRows.map { (s, q, y) ->
+                                        Triple(s.subjectName, q.map { it.first }, y.first)
+                                    }
+                                    sharePlainText(
+                                        context,
+                                        FinalsReportFormatter.formatFinalsReport(reportRows, yearAvg),
+                                        "Поделиться итогами",
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = "Поделиться итогами", tint = Palette.AccentBlueSoft)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(
+                                5 to Palette.MarkFive,
+                                4 to Palette.MarkFour,
+                                3 to Palette.MarkThree,
+                                2 to Palette.MarkTwo,
+                            ).forEach { (g, col) ->
+                                val cnt = yearNumbers.count { it == g }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = col.copy(alpha = 0.14f),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = "$g: $cnt",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = col,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Row(
                 modifier = Modifier
@@ -674,25 +781,13 @@ private fun FinalsTable(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
 
-        items(subjects.sortedBy { it.subjectName }, key = { it.subjectId }) { subj ->
-            val periodFinals = periods.take(4).map { title ->
-                val p = subj.periods?.firstOrNull { it.title.trim() == title }
-                val fixed = p?.fixedValue?.takeIf { it.isNotBlank() }
-                if (fixed != null) fixed to true
-                else {
-                    val w = p?.let { GradeCalculator.fromGradeItems(it.marks) }.orEmpty()
-                    val pred = if (w.isNotEmpty()) GradeCalculator.predictFinalGrade(GradeCalculator.weightedAverage(w), threshold) else 0
-                    (if (pred > 0) pred.toString() else "") to false
-                }
-            }
-            val numericFinals = periodFinals.mapNotNull { it.first.toIntOrNull() }
-            val yearText = subj.yearMark?.takeIf { it.isNotBlank() }
-                ?: if (numericFinals.isNotEmpty()) GradeCalculator.predictFinalGrade(numericFinals.average(), threshold).toString() else ""
-            val yearFixed = !subj.yearMark.isNullOrBlank()
-
+        items(computedRows, key = { it.first.subjectId }) { (subj, periodFinals, yearPair) ->
+            val (yearText, yearFixed) = yearPair
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onSubjectClick(subj) }
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -746,6 +841,15 @@ private fun MarksByDateTab(
     var gradeFilter by remember { mutableStateOf<Int?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+
+    val gradeCounts = remember(marks) {
+        mapOf(
+            5 to marks.count { it.value.trim().toIntOrNull() == 5 },
+            4 to marks.count { it.value.trim().toIntOrNull() == 4 },
+            3 to marks.count { it.value.trim().toIntOrNull() == 3 },
+            2 to marks.count { it.value.trim().toIntOrNull() == 2 },
+        )
+    }
 
     val filteredMarks = remember(marks, gradeFilter, searchQuery) {
         MarksAnalytics.filterDateMarks(marks, gradeFilter, searchQuery)
@@ -862,7 +966,7 @@ private fun MarksByDateTab(
             }
             listOf(5, 4, 3, 2).forEach { g ->
                 item(key = "g_$g") {
-                    val cnt = marks.count { it.value.trim().toIntOrNull() == g }
+                    val cnt = gradeCounts[g] ?: 0
                     FilterChip(
                         selected = gradeFilter == g,
                         onClick = { gradeFilter = if (gradeFilter == g) null else g },
@@ -1350,10 +1454,16 @@ private fun SubjectCalculatorSheet(
     val grades = activeGrades.map { WeightedGrade(it.value, it.weight, it.isSimulated) }
     val isModified = editableGrades.any { it.isSimulated || it.isEdited || it.isRemoved }
 
+    val initialAvg = remember(target) { GradeCalculator.weightedAverage(target.grades) }
     val avg = GradeCalculator.weightedAverage(grades)
+    val deltaAvg = if (isModified && initialAvg > 0.0 && avg > 0.0) avg - initialAvg else 0.0
     val predicted = GradeCalculator.predictFinalGrade(avg, threshold)
     val predColor = Palette.gradeColor(predicted.toString())
     val advice = GradeCalculator.buildAdvice(grades, threshold, weight)
+    val gapToNext = if (avg > 0.0 && predicted in 2..4) {
+        val neededAvg = predicted + GradeCalculator.normalizeThreshold(threshold)
+        (neededAvg - avg).takeIf { it > 0.004 }
+    } else null
 
     Column(
         modifier = Modifier
@@ -1402,7 +1512,41 @@ private fun SubjectCalculatorSheet(
             ) {
                 Column {
                     Text("Средний балл", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(GradeCalculator.formatAverage(avg), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(GradeCalculator.formatAverage(avg), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+                        if (kotlin.math.abs(deltaAvg) >= 0.005) {
+                            val dCol = if (deltaAvg > 0) Palette.MarkFive else Palette.MarkTwo
+                            val sign = if (deltaAvg > 0) "+" else ""
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = dCol.copy(alpha = 0.16f),
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            ) {
+                                Text(
+                                    text = String.format(java.util.Locale.US, "%s%.2f", sign, deltaAvg),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = dCol,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (gapToNext != null) {
+                        Text(
+                            text = String.format(
+                                java.util.Locale.US,
+                                "до %.2f не хватает +%.2f",
+                                predicted + GradeCalculator.normalizeThreshold(threshold),
+                                gapToNext,
+                            ),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Surface(
                     shape = RoundedCornerShape(16.dp),

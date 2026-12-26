@@ -127,7 +127,7 @@ class DiaryRepository(
                             fromDate = DateUtils.formatIso(today.minusWeeks(6)),
                             toDate = DateUtils.formatIso(today.plusDays(7)),
                         ).payload
-                    }.onFailure { Log.w(TAG, "marksDate failed: ${it.message}") }.getOrDefault(emptyList())
+                    }.onFailure { Log.w(TAG, "marksDate failed: ${it.message}") }.getOrNull()
                 }
 
                 val subjectMarksJob = async {
@@ -136,7 +136,7 @@ class DiaryRepository(
                             token = session.token,
                             studentId = child.studentId,
                         ).payload
-                    }.onFailure { Log.w(TAG, "subjectMarks failed: ${it.message}") }.getOrDefault(emptyList())
+                    }.onFailure { Log.w(TAG, "subjectMarks failed: ${it.message}") }.getOrNull()
                 }
 
                 val homeworksJob = async {
@@ -147,7 +147,7 @@ class DiaryRepository(
                             fromDate = todayStr,
                             toDate = DateUtils.formatIso(today.plusWeeks(1)),
                         ).payload
-                    }.onFailure { Log.w(TAG, "homeworks failed: ${it.message}") }.getOrDefault(emptyList())
+                    }.onFailure { Log.w(TAG, "homeworks failed: ${it.message}") }.getOrNull()
                 }
 
                 val classRankJob = async {
@@ -169,7 +169,7 @@ class DiaryRepository(
                 val avatarsJob = async {
                     runCatching {
                         api.getAvatars(session.token, child.contingentGuid)
-                    }.getOrDefault(emptyList())
+                    }.getOrNull()
                 }
 
                 val classmatesJob = async {
@@ -243,15 +243,19 @@ class DiaryRepository(
                     }.onFailure { Log.d(TAG, "periodsSchedules skipped: ${it.message}") }.getOrDefault(emptyMap())
                 }
 
+                val prevSnap = store.loadSnapshot(region.id)
                 val weekEvents = eventsJob.await()
                     ?: weekCache[DateUtils.formatIso(monday)]
-                    ?: store.loadSnapshot(region.id)?.weekEvents.orEmpty()
+                    ?: prevSnap?.weekEvents.orEmpty()
                 val nextMonKey = DateUtils.formatIso(nextMonday)
                 val upcomingEvents = upcomingEventsJob.await()
                     ?: weekCache[nextMonKey]
-                    ?: store.loadSnapshot(region.id)?.upcomingEvents.orEmpty()
-                val classRank = classRankJob.await()
-                val subjectMarksList = subjectMarksJob.await()
+                    ?: prevSnap?.upcomingEvents.orEmpty()
+                val classRank = classRankJob.await().ifEmpty { prevSnap?.classRanking.orEmpty() }
+                val subjectRank = subjectRankJob.await().ifEmpty { prevSnap?.subjectRanking.orEmpty() }
+                val marksByDateList = marksDateJob.await() ?: prevSnap?.marksByDate.orEmpty()
+                val subjectMarksList = subjectMarksJob.await() ?: prevSnap?.subjectMarks.orEmpty()
+                val homeworksList = homeworksJob.await() ?: prevSnap?.homeworks.orEmpty()
                 val mergedHolidays = buildMap {
                     putAll(inferHolidaysFromPeriods(subjectMarksList, today))
                     putAll(periodsSchedJob.await())
@@ -271,20 +275,20 @@ class DiaryRepository(
                     syncedAtMs = System.currentTimeMillis(),
                     profile = profile,
                     weekEvents = weekEvents,
-                    marksByDate = marksDateJob.await(),
+                    marksByDate = marksByDateList,
                     subjectMarks = subjectMarksList,
-                    homeworks = homeworksJob.await(),
+                    homeworks = homeworksList,
                     classRanking = classRank,
-                    subjectRanking = subjectRankJob.await(),
-                    rankHistory = rankHistoryJob.await(),
-                    notifications = notificationsJob.await(),
-                    visits = visitsJob.await(),
-                    attendance = attendanceJob.await(),
+                    subjectRanking = subjectRank,
+                    rankHistory = rankHistoryJob.await().ifEmpty { prevSnap?.rankHistory.orEmpty() },
+                    notifications = notificationsJob.await().ifEmpty { prevSnap?.notifications.orEmpty() },
+                    visits = visitsJob.await().ifEmpty { prevSnap?.visits.orEmpty() },
+                    attendance = attendanceJob.await().ifEmpty { prevSnap?.attendance.orEmpty() },
                     buffetMenu = buffetJob.await(),
                     holidayDates = mergedHolidays,
-                    schoolDetails = schoolInfoJob.await(),
-                    classmates = classmatesJob.await(),
-                    avatars = avatarsJob.await(),
+                    schoolDetails = schoolInfoJob.await() ?: prevSnap?.schoolDetails,
+                    classmates = classmatesJob.await().ifEmpty { prevSnap?.classmates.orEmpty() },
+                    avatars = avatarsJob.await() ?: prevSnap?.avatars.orEmpty(),
                     upcomingEvents = upcomingEvents,
                 )
             }
@@ -579,8 +583,9 @@ class DiaryRepository(
             if (session.isDemo) return@withContext Result.success(Unit)
             runCatching {
                 val api = ApiClientFactory.regional(session.region)
-                if (isDone) api.markHomeworkDone(session.token, homeworkEntryStudentId)
+                val resp = if (isDone) api.markHomeworkDone(session.token, homeworkEntryStudentId)
                 else api.markHomeworkUndone(session.token, homeworkEntryStudentId)
+                if (!resp.isSuccessful) error("HTTP ${resp.code()}")
                 Unit
             }
         }

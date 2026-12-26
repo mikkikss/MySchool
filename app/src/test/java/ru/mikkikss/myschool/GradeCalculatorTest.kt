@@ -562,5 +562,25 @@ class GradeCalculatorTest {
             listOf(Triple("08:50–09:30", "Классный час", "каб. 328")),
         )
         assertTrue(schedReport.contains("08:50–09:30 — Классный час (каб. 328)"))
+
+        val ranges = ru.mikkikss.myschool.data.HolidayRangeHelper.groupRanges(
+            mapOf(
+                "2026-12-31" to "Зимние каникулы",
+                "2027-01-01" to "Новогодние каникулы",
+                "2027-01-02" to "Новогодние каникулы",
+                "2027-02-23" to "День защитника Отечества",
+            )
+        )
+        assertEquals(2, ranges.size)
+        assertEquals(3, ranges[0].daysCount)
+        assertEquals(java.time.LocalDate.of(2026, 12, 31), ranges[0].start)
+        assertEquals(java.time.LocalDate.of(2027, 1, 2), ranges[0].end)
+        assertEquals(1, ranges[1].daysCount)
+
+        val finalsReport = ru.mikkikss.myschool.data.FinalsReportFormatter.formatFinalsReport(
+            listOf(Triple("Алгебра", listOf("5", "4"), "5")),
+            4.75,
+        )
+        assertTrue(finalsReport.contains("Алгебра: год 5 (1ч:5 2ч:4)"))
     }
 }

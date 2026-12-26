@@ -354,6 +354,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle,
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        @Suppress("DEPRECATION")
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_lessons_list)
         updateOneWidget(context, appWidgetManager, appWidgetId)
     }
@@ -376,6 +377,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 val comp = ComponentName(appContext, ScheduleWidgetProvider::class.java)
                 val ids = mgr.getAppWidgetIds(comp)
                 if (ids.isEmpty()) return
+                @Suppress("DEPRECATION")
                 mgr.notifyAppWidgetViewDataChanged(ids, R.id.widget_lessons_list)
                 for (id in ids) {
                     updateOneWidget(appContext, mgr, id)

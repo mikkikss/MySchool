@@ -128,10 +128,11 @@ object DemoData {
             }
         }
 
-        val q1Start = "${today.year}-09-01"
-        val q1End = "${today.year}-10-25"
-        val q2Start = "${today.year}-11-05"
-        val q2End = "${today.year}-12-28"
+        val acadStart = if (today.monthValue >= 9) today.year else today.year - 1
+        val q1Start = "$acadStart-09-01"
+        val q1End = "$acadStart-10-25"
+        val q2Start = "$acadStart-11-05"
+        val q2End = "$acadStart-12-28"
 
         val subjects = listOf(
             SubjectMarks(

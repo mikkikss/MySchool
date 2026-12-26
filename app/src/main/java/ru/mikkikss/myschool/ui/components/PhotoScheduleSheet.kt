@@ -106,19 +106,23 @@ fun PhotoScheduleSheet(
     val scope = rememberCoroutineScope()
 
     var targetDateIso by remember(initialDate) { mutableStateOf(DateUtils.formatIso(initialDate)) }
+    val initialExisting = uiState.customSchedules[DateUtils.formatIso(initialDate)]
     val existing = uiState.customSchedules[targetDateIso]
 
-    var className by remember {
+    var className by remember(initialDate) {
         mutableStateOf(
-            existing?.className?.takeIf { it.isNotBlank() }
+            initialExisting?.className?.takeIf { it.isNotBlank() }
                 ?: uiState.activeChild?.className?.uppercase()?.takeIf { it.isNotBlank() }
                 ?: "9А"
         )
     }
-    var photoPath by remember(targetDateIso) { mutableStateOf(existing?.photoPath) }
-    val lessons = remember(targetDateIso) {
+    // Keep photoPath & lessons decoupled from targetDateIso so auto-detected dates from OCR/AI/text
+    // never wipe newly imported photos or parsed lessons!
+    var photoPath by remember(initialDate) { mutableStateOf(initialExisting?.photoPath) }
+    var hasUnsavedEdits by remember(initialDate) { mutableStateOf(false) }
+    val lessons = remember(initialDate) {
         mutableStateListOf<CustomLesson>().apply {
-            if (existing != null) addAll(existing.lessons)
+            if (initialExisting != null) addAll(initialExisting.lessons)
         }
     }
 
@@ -170,6 +174,7 @@ fun PhotoScheduleSheet(
                 targetDateIso = parsed.dateIso
                 lessons.clear()
                 lessons.addAll(parsed.lessons)
+                hasUnsavedEdits = true
                 val d = DateUtils.parseIsoDate(parsed.dateIso)
                 statusMessage = "Локально найдено ${parsed.lessons.size} ур." +
                     if (d != null) " на ${DateUtils.shortDay(d)}" else ""
@@ -194,6 +199,7 @@ fun PhotoScheduleSheet(
                     targetDateIso = parsed.dateIso
                     lessons.clear()
                     lessons.addAll(parsed.lessons)
+                    hasUnsavedEdits = true
                     val d = DateUtils.parseIsoDate(parsed.dateIso)
                     statusMessage = "ИИ нашёл ${parsed.lessons.size} ур." +
                         if (d != null) " на ${DateUtils.shortDay(d)}" else ""
@@ -214,6 +220,7 @@ fun PhotoScheduleSheet(
                 viewModel.importSchedulePhoto(uri, targetDateIso)
                     .onSuccess { file ->
                         photoPath = file.absolutePath
+                        hasUnsavedEdits = true
                         statusMessage = "Фото загружено"
                         if (preferLocal) {
                             runLocalRecognition(file)
@@ -282,7 +289,15 @@ fun PhotoScheduleSheet(
                     color = if (active) Palette.AccentBlue else MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
                         .clip(RoundedCornerShape(11.dp))
-                        .clickable { targetDateIso = iso },
+                        .clickable {
+                            targetDateIso = iso
+                            if (!hasUnsavedEdits) {
+                                val savedForDay = uiState.customSchedules[iso]
+                                photoPath = savedForDay?.photoPath
+                                lessons.clear()
+                                if (savedForDay != null) lessons.addAll(savedForDay.lessons)
+                            }
+                        },
                 ) {
                     Text(
                         text = label,
@@ -580,6 +595,7 @@ fun PhotoScheduleSheet(
                                 targetDateIso = parsed.dateIso
                                 lessons.clear()
                                 lessons.addAll(parsed.lessons)
+                                hasUnsavedEdits = true
                                 statusMessage = "Разобрано ${parsed.lessons.size} ур. (оффлайн)"
                                 errorMessage = null
                                 showPasteBox = false

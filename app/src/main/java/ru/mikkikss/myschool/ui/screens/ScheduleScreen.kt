@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.Home
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.mikkikss.myschool.data.CustomDaySchedule
 import ru.mikkikss.myschool.data.CustomLesson
@@ -121,7 +123,16 @@ fun ScheduleScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val today = remember { DateUtils.today() }
+    var today by remember { mutableStateOf(DateUtils.today()) }
+    var nowTime by remember { mutableStateOf(LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowTime = LocalTime.now()
+            val curDay = DateUtils.today()
+            if (curDay != today) today = curDay
+        }
+    }
     val baseMonday = remember(today) { DateUtils.mondayOf(today) }
     val initialDayPage = remember(today) { DAY_PAGER_CENTER + (today.dayOfWeek.value - 1).coerceIn(0, 6) }
 
@@ -155,6 +166,14 @@ fun ScheduleScreen(
                 }
             }
         }
+    }
+
+    val controlWorkDates = remember(uiState.weekEventsMap) {
+        uiState.weekEventsMap.values
+            .flatten()
+            .filter { it.controlWorkLabels.isNotEmpty() && it.startAt.length >= 10 }
+            .map { it.startAt.take(10) }
+            .toSet()
     }
 
     // Sync top week strip smoothly when user swipes or jumps days
@@ -210,6 +229,7 @@ fun ScheduleScreen(
                     val isVacationOrHoliday = holidayDates.containsKey(dIso)
                     val isRedDay = isSunday || isVacationOrHoliday
                     val hasPhotoSched = uiState.customSchedules.containsKey(dIso)
+                    val hasControlWork = dIso in controlWorkDates
 
                     val circleBg by animateColorAsState(
                         targetValue = if (isSelected) Palette.AccentBlue else Color.Transparent,
@@ -255,14 +275,30 @@ fun ScheduleScreen(
                             )
                         }
                         Spacer(Modifier.height(3.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (hasPhotoSched) Palette.MarkFive else Color.Transparent
-                                ),
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hasPhotoSched) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(Palette.MarkFive),
+                                )
+                            }
+                            if (hasControlWork) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(Palette.MarkThree),
+                                )
+                            }
+                            if (!hasPhotoSched && !hasControlWork) {
+                                Spacer(Modifier.size(5.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -345,8 +381,7 @@ fun ScheduleScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             val custom = uiState.customSchedules[selectedIso]
-                            val useCustom = custom != null && selectedIso !in preferDiaryDates
-                            val rows = if (useCustom && custom != null) {
+                            val rows = if (custom != null && selectedIso !in preferDiaryDates) {
                                 custom.lessons.map { l ->
                                     val t = if (l.startTime.isNotBlank() && l.endTime.isNotBlank()) "${l.startTime}–${l.endTime}" else l.startTime
                                     Triple(t, l.subject, PhotoScheduleParser.formatRoomLabel(l.room))
@@ -490,14 +525,27 @@ fun ScheduleScreen(
             }
             val customSchedule = uiState.customSchedules[pageDateIso]
             val showCustom = customSchedule != null && pageDateIso !in preferDiaryDates
+            val dayHomeworks = remember(uiState.snapshot?.homeworks, pageDateIso, uiState.homeworkDoneOverrides) {
+                uiState.snapshot?.homeworks.orEmpty()
+                    .filter { it.date.startsWith(pageDateIso) }
+                    .map { hw ->
+                        Triple(
+                            hw.subjectId,
+                            hw.subjectName,
+                            uiState.homeworkDoneOverrides[hw.homeworkEntryStudentId] ?: hw.isDone,
+                        )
+                    }
+            }
 
             DaySchedulePage(
                 date = pageDate,
                 isToday = pageDate == today,
+                nowTime = nowTime,
                 holidayTitle = holidayDates[pageDateIso],
                 weekEventsLoaded = weekEvents != null,
                 dayEvents = dayEvents,
                 daySnapshotMarks = daySnapshotMarks,
+                dayHomeworks = dayHomeworks,
                 customSchedule = customSchedule,
                 showCustom = showCustom,
                 showLessonNumbers = uiState.settings.showLessonNumbers,
@@ -603,10 +651,12 @@ fun ScheduleScreen(
 private fun DaySchedulePage(
     date: LocalDate,
     isToday: Boolean,
+    nowTime: LocalTime,
     holidayTitle: String?,
     weekEventsLoaded: Boolean,
     dayEvents: List<ScheduleEvent>,
     daySnapshotMarks: List<Triple<Long, String, EventMark>>,
+    dayHomeworks: List<Triple<Long, String, Boolean>>,
     customSchedule: CustomDaySchedule?,
     showCustom: Boolean,
     showLessonNumbers: Boolean,
@@ -776,13 +826,20 @@ private fun DaySchedulePage(
                 customSchedule.lessons.forEachIndexed { idx, lesson ->
                     val matched = matchedEvents.getOrNull(idx)
                     val displayMarks = perLessonMarks.getOrNull(idx).orEmpty()
+                    val matchedHws = dayHomeworks.filter { (hwSubjId, hwSubjName, _) ->
+                        (matched?.subjectId != null && matched.subjectId == hwSubjId) ||
+                            PhotoScheduleParser.subjectsMatch(lesson.subject, hwSubjName)
+                    }
+                    val isHwDone = matchedHws.isNotEmpty() && matchedHws.all { it.third }
                     item(key = "custom_${customSchedule.dateIso}_${lesson.number}_$idx") {
                         CustomLessonCard(
                             lesson = lesson,
                             isToday = isToday,
+                            nowTime = nowTime,
                             showLessonNumber = showLessonNumbers,
                             matchedDiaryEvent = matched,
                             displayMarks = displayMarks,
+                            isHwDone = isHwDone,
                             onOpenLesson = { if (matched != null && matched.isLesson) onOpenLesson(matched.id) },
                             onOpenMark = { m -> onOpenMark(matched?.subjectId, matched?.subjectName ?: lesson.subject, m) },
                         )
@@ -830,9 +887,17 @@ private fun DaySchedulePage(
                 }
                 else -> {
                     dayEvents.forEachIndexed { idx, event ->
+                        val matchedHws = dayHomeworks.filter { (hwSubjId, hwSubjName, _) ->
+                            (event.subjectId != null && event.subjectId == hwSubjId) ||
+                                (!event.subjectName.isNullOrBlank() && PhotoScheduleParser.subjectsMatch(event.subjectName, hwSubjName))
+                        }
+                        val isHwDone = matchedHws.isNotEmpty() && matchedHws.all { it.third }
                         item(key = "${event.id}_$idx") {
                             LessonCard(
                                 event = event,
+                                isToday = isToday,
+                                nowTime = nowTime,
+                                isHwDone = isHwDone,
                                 lessonNumber = if (showLessonNumbers && event.isLesson) idx + 1 else null,
                                 onOpenLesson = { if (event.isLesson) onOpenLesson(event.id) },
                                 onOpenMark = { m -> onOpenMark(event.subjectId, event.subjectName ?: event.title ?: "", m) },
@@ -869,10 +934,9 @@ private fun minutesBetweenTimes(t1: String, t2: String): Int {
     return ChronoUnit.MINUTES.between(p1, p2).toInt()
 }
 
-private fun isNowInRange(start: String, end: String): Boolean {
+private fun isNowInRange(start: String, end: String, now: LocalTime = LocalTime.now()): Boolean {
     val s = runCatching { LocalTime.parse(start.padStart(5, '0')) }.getOrNull() ?: return false
     val e = runCatching { LocalTime.parse(end.padStart(5, '0')) }.getOrNull() ?: return false
-    val now = LocalTime.now()
     return !now.isBefore(s) && !now.isAfter(e)
 }
 
@@ -911,13 +975,15 @@ private fun BreakRow(mins: Int, range: String) {
 private fun CustomLessonCard(
     lesson: CustomLesson,
     isToday: Boolean,
+    nowTime: LocalTime,
     showLessonNumber: Boolean,
     matchedDiaryEvent: ScheduleEvent?,
     displayMarks: List<EventMark>,
+    isHwDone: Boolean,
     onOpenLesson: () -> Unit,
     onOpenMark: (EventMark) -> Unit,
 ) {
-    val isCurrent = isToday && isNowInRange(lesson.startTime, lesson.endTime)
+    val isCurrent = isToday && isNowInRange(lesson.startTime, lesson.endTime, nowTime)
     val stripeColor = if (isCurrent) Palette.AccentBlue else Palette.MarkFive.copy(alpha = 0.75f)
     val canOpen = matchedDiaryEvent != null && matchedDiaryEvent.isLesson
 
@@ -987,7 +1053,7 @@ private fun CustomLessonCard(
                 )
 
                 val controlTags = matchedDiaryEvent?.controlWorkLabels.orEmpty()
-                val liveBadge = if (isToday) LessonTimeHelper.liveBadge(lesson.startTime, lesson.endTime) else null
+                val liveBadge = if (isToday) LessonTimeHelper.liveBadge(lesson.startTime, lesson.endTime, nowTime) else null
                 if (controlTags.isNotEmpty() || liveBadge != null) {
                     Spacer(Modifier.height(6.dp))
                     Row(
@@ -1019,9 +1085,19 @@ private fun CustomLessonCard(
                 if (descs.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Home, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                        Icon(
+                            imageVector = if (isHwDone) Icons.Rounded.CheckCircle else Icons.Rounded.Home,
+                            contentDescription = null,
+                            tint = if (isHwDone) Palette.MarkFive else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
                         Spacer(Modifier.width(5.dp))
-                        Text("ДЗ из дневника", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = if (isHwDone) "Домашнее задание выполнено" else "ДЗ из дневника",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isHwDone) Palette.MarkFive else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -1030,6 +1106,7 @@ private fun CustomLessonCard(
                         lineHeight = 18.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (isHwDone) TextDecoration.LineThrough else TextDecoration.None,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1041,12 +1118,15 @@ private fun CustomLessonCard(
 @Composable
 private fun LessonCard(
     event: ScheduleEvent,
+    isToday: Boolean,
+    nowTime: LocalTime,
+    isHwDone: Boolean,
     lessonNumber: Int?,
     onOpenLesson: () -> Unit,
     onOpenMark: (EventMark) -> Unit,
 ) {
-    val now = System.currentTimeMillis()
-    val isCurrent = now in DateUtils.epochMillis(event.startAt)..DateUtils.epochMillis(event.finishAt)
+    val isCurrent = isToday && event.isAllDay != true &&
+        isNowInRange(DateUtils.timeFromIso(event.startAt), DateUtils.timeFromIso(event.finishAt), nowTime)
     val stripeColor = when {
         event.isAbsent -> Palette.MarkTwo
         isCurrent -> Palette.AccentBlue
@@ -1134,9 +1214,8 @@ private fun LessonCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                val isTodayEvent = event.startAt.startsWith(DateUtils.formatIso(DateUtils.today()))
-                val liveBadge = if (isTodayEvent && event.isLesson && event.isAllDay != true) {
-                    LessonTimeHelper.liveBadge(DateUtils.timeFromIso(event.startAt), DateUtils.timeFromIso(event.finishAt))
+                val liveBadge = if (isToday && event.isLesson && event.isAllDay != true) {
+                    LessonTimeHelper.liveBadge(DateUtils.timeFromIso(event.startAt), DateUtils.timeFromIso(event.finishAt), nowTime)
                 } else null
                 val controlTags = event.controlWorkLabels
                 if (controlTags.isNotEmpty() || liveBadge != null) {
@@ -1172,19 +1251,20 @@ private fun LessonCard(
                         (event.homework?.entries?.sumOf { it.attachments?.size ?: 0 } ?: 0)
 
                     Spacer(Modifier.height(10.dp))
+                    val showDone = isHwDone && descs.isNotEmpty()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            Icons.Rounded.Home,
+                            imageVector = if (showDone) Icons.Rounded.CheckCircle else Icons.Rounded.Home,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (showDone) Palette.MarkFive else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(15.dp),
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Домашнее задание",
+                            text = if (showDone) "Домашнее задание выполнено" else "Домашнее задание",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                            color = if (showDone) Palette.MarkFive else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
                         )
                     }
                     Spacer(Modifier.height(3.dp))
@@ -1194,6 +1274,7 @@ private fun LessonCard(
                         lineHeight = 19.sp,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (showDone) TextDecoration.LineThrough else TextDecoration.None,
                         color = if (descs.isNotEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                     )

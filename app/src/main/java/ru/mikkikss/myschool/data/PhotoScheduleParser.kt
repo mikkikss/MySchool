@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import com.google.gson.Gson
@@ -15,6 +17,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -414,27 +417,55 @@ object PhotoScheduleParser {
                 var sample = 1
                 while (maxSide / sample > 2600) sample *= 2
 
-                val decoded = BitmapFactory.decodeByteArray(
+                val decodedRaw = BitmapFactory.decodeByteArray(
                     inputBytes,
                     0,
                     inputBytes.size,
                     BitmapFactory.Options().apply { inSampleSize = sample }
                 ) ?: error("Неподдерживаемый формат фото")
 
-                val scaled = if (maxOf(decoded.width, decoded.height) > 2200) {
-                    val ratio = 2200f / maxOf(decoded.width, decoded.height)
-                    val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
-                    val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
-                    Bitmap.createScaledBitmap(decoded, w, h, true).also {
-                        if (it != decoded) decoded.recycle()
+                // Apply EXIF rotation so photos taken with a phone camera are never saved sideways
+                val exifDeg = runCatching {
+                    when (ExifInterface(ByteArrayInputStream(inputBytes)).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
                     }
-                } else decoded
+                }.getOrDefault(0f)
 
-                destFile.parentFile?.mkdirs()
-                FileOutputStream(destFile).use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                val decoded = if (exifDeg != 0f) {
+                    val m = Matrix().apply { postRotate(exifDeg) }
+                    Bitmap.createBitmap(decodedRaw, 0, 0, decodedRaw.width, decodedRaw.height, m, true).also {
+                        if (it !== decodedRaw && !decodedRaw.isRecycled) decodedRaw.recycle()
+                    }
+                } else decodedRaw
+
+                val scaled = try {
+                    if (maxOf(decoded.width, decoded.height) > 2200) {
+                        val ratio = 2200f / maxOf(decoded.width, decoded.height)
+                        val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                        val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(decoded, w, h, true).also {
+                            if (it !== decoded && !decoded.isRecycled) decoded.recycle()
+                        }
+                    } else decoded
+                } catch (t: Throwable) {
+                    if (!decoded.isRecycled) decoded.recycle()
+                    throw t
                 }
-                scaled.recycle()
+
+                try {
+                    destFile.parentFile?.mkdirs()
+                    FileOutputStream(destFile).use { out ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    }
+                } finally {
+                    if (!scaled.isRecycled) scaled.recycle()
+                }
                 destFile
             }
         }
