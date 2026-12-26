@@ -496,4 +496,71 @@ class GradeCalculatorTest {
         assertEquals("Актовый зал", LocalScheduleOcrEngine.cleanOcrRoom("АЗ"))
         assertEquals("Спортзал", LocalScheduleOcrEngine.cleanOcrRoom("спортал"))
     }
+
+    @Test
+    fun updateCheckerComparesSemverAndParsesReleaseJson() {
+        assertTrue(ru.mikkikss.myschool.data.AppUpdateChecker.isNewerVersion("v2.7.0", "2.6.5"))
+        assertTrue(ru.mikkikss.myschool.data.AppUpdateChecker.isNewerVersion("v2.10.0", "2.9.9"))
+        assertTrue(ru.mikkikss.myschool.data.AppUpdateChecker.isNewerVersion("v3.0.0", "2.7.0-test"))
+        assertFalse(ru.mikkikss.myschool.data.AppUpdateChecker.isNewerVersion("v2.6.5", "2.6.5"))
+        assertFalse(ru.mikkikss.myschool.data.AppUpdateChecker.isNewerVersion("v2.6.4", "2.6.5"))
+
+        val releaseJson = """
+            {
+              "tag_name": "v2.8.0",
+              "name": "MySchool M3 v2.8.0",
+              "body": "Новые фишки",
+              "html_url": "https://github.com/mikkikss/MySchool/releases/tag/v2.8.0",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2027-01-05T12:00:00Z",
+              "assets": [
+                { "name": "MySchool-2.8.0-release.apk", "browser_download_url": "https://github.com/mikkikss/MySchool/releases/download/v2.8.0/MySchool-2.8.0-release.apk" }
+              ]
+            }
+        """.trimIndent()
+        val info = ru.mikkikss.myschool.data.AppUpdateChecker.parseReleaseJson(releaseJson, "2.7.0")!!
+        assertEquals("2.8.0", info.versionName)
+        assertEquals("2027-01-05", info.publishedAt)
+        assertTrue(info.apkDownloadUrl!!.endsWith(".apk"))
+
+        assertNull(ru.mikkikss.myschool.data.AppUpdateChecker.parseReleaseJson(releaseJson, "2.8.0"))
+        val preJson = releaseJson.replace("\"prerelease\": false", "\"prerelease\": true")
+        assertNull(ru.mikkikss.myschool.data.AppUpdateChecker.parseReleaseJson(preJson, "2.7.0"))
+    }
+
+    @Test
+    fun homeworkFilterMarksAnalyticsReportAndLiveBadgeWork() {
+        val hw1 = ru.mikkikss.myschool.data.HomeworkItem(homeworkEntryStudentId = 1, subjectName = "Алгебра", description = "№123", isDone = false)
+        val hw2 = ru.mikkikss.myschool.data.HomeworkItem(
+            homeworkEntryStudentId = 2,
+            subjectName = "Физика",
+            description = "Пройти тест",
+            isDone = true,
+            materials = listOf(ru.mikkikss.myschool.data.HomeworkMaterial(title = "Тест")),
+        )
+        val items = listOf(hw1, hw2)
+        assertEquals(2, ru.mikkikss.myschool.data.HomeworkFilterHelper.filter(items, ru.mikkikss.myschool.data.HomeworkFilterMode.ALL, "") { it.isDone }.size)
+        assertEquals(listOf(1L), ru.mikkikss.myschool.data.HomeworkFilterHelper.filter(items, ru.mikkikss.myschool.data.HomeworkFilterMode.PENDING, "") { it.isDone }.map { it.homeworkEntryStudentId })
+        assertEquals(listOf(2L), ru.mikkikss.myschool.data.HomeworkFilterHelper.filter(items, ru.mikkikss.myschool.data.HomeworkFilterMode.DONE, "") { it.isDone }.map { it.homeworkEntryStudentId })
+        assertEquals(listOf(2L), ru.mikkikss.myschool.data.HomeworkFilterHelper.filter(items, ru.mikkikss.myschool.data.HomeworkFilterMode.WITH_MATERIALS, "") { it.isDone }.map { it.homeworkEntryStudentId })
+        assertEquals(listOf(1L), ru.mikkikss.myschool.data.HomeworkFilterHelper.filter(items, ru.mikkikss.myschool.data.HomeworkFilterMode.ALL, "алгеб") { it.isDone }.map { it.homeworkEntryStudentId })
+
+        val dm1 = DateMark(id = 1, value = "5", subjectName = "Алгебра", controlFormName = "Самостоятельная")
+        val dm2 = DateMark(id = 2, value = "3", subjectName = "Химия", controlFormName = "Тест")
+        assertEquals(listOf(1L), ru.mikkikss.myschool.data.MarksAnalytics.filterDateMarks(listOf(dm1, dm2), 5, "").map { it.id })
+        assertEquals(listOf(2L), ru.mikkikss.myschool.data.MarksAnalytics.filterDateMarks(listOf(dm1, dm2), null, "тест").map { it.id })
+
+        val live = ru.mikkikss.myschool.data.LessonTimeHelper.liveBadge("08:50", "09:30", java.time.LocalTime.of(9, 10))
+        assertEquals("идёт • 20 мин" to true, live)
+        val soon = ru.mikkikss.myschool.data.LessonTimeHelper.liveBadge("09:45", "10:25", java.time.LocalTime.of(9, 30))
+        assertEquals("через 15 мин" to false, soon)
+        assertNull(ru.mikkikss.myschool.data.LessonTimeHelper.liveBadge("08:00", "08:40", java.time.LocalTime.of(9, 30)))
+
+        val schedReport = ru.mikkikss.myschool.data.ShareReportFormatter.formatDayScheduleReport(
+            java.time.LocalDate.of(2026, 12, 26),
+            listOf(Triple("08:50–09:30", "Классный час", "каб. 328")),
+        )
+        assertTrue(schedReport.contains("08:50–09:30 — Классный час (каб. 328)"))
+    }
 }

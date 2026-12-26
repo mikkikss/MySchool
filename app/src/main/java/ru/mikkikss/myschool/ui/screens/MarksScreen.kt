@@ -48,6 +48,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Card
@@ -60,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -76,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +90,8 @@ import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.GradeCalculator
 import ru.mikkikss.myschool.data.GradeCalculator.WeightedGrade
 import ru.mikkikss.myschool.data.GradeItem
+import ru.mikkikss.myschool.data.MarksAnalytics
+import ru.mikkikss.myschool.data.ShareReportFormatter
 import ru.mikkikss.myschool.data.SubjectMarks
 import ru.mikkikss.myschool.data.SubjectPeriod
 import ru.mikkikss.myschool.ui.MainUiState
@@ -340,6 +346,7 @@ private fun MarksBySubjectTab(
         } else if (showFinals) {
             FinalsTable(subjects = subjects, periods = periods, threshold = threshold)
         } else {
+            val context = LocalContext.current
             val activePeriodTitle = periods.getOrNull(selectedIdx)
             val rows = remember(subjects, activePeriodTitle, threshold) {
                 subjects.mapNotNull { subj ->
@@ -353,12 +360,156 @@ private fun MarksBySubjectTab(
                     if (w.isNotEmpty()) GradeCalculator.weightedAverage(w) else p.value.replace(',', '.').toDoubleOrNull() ?: 0.0
                 }
             }
+            val summary = remember(rows) { MarksAnalytics.summarizePeriod(rows) }
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(listGap),
             ) {
+                if (summary.totalMarks > 0 || summary.overallAvg > 0.0) {
+                    item(key = "period_summary") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = activePeriodTitle ?: "За период",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.Bottom,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = GradeCalculator.formatAverage(summary.overallAvg),
+                                                fontSize = 28.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Palette.averageColor(summary.overallAvg),
+                                            )
+                                            Text(
+                                                text = "${summary.totalMarks} оц. • ${rows.size} предм.",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(bottom = 5.dp),
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            sharePlainText(
+                                                context,
+                                                ShareReportFormatter.formatGradesReport(activePeriodTitle.orEmpty(), rows, threshold),
+                                                "Поделиться оценками",
+                                            )
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Share,
+                                            contentDescription = "Поделиться сводкой",
+                                            tint = Palette.AccentBlueSoft,
+                                        )
+                                    }
+                                }
+
+                                if (summary.totalMarks > 0) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(4.dp)),
+                                    ) {
+                                        listOf(
+                                            5 to Palette.MarkFive,
+                                            4 to Palette.MarkFour,
+                                            3 to Palette.MarkThree,
+                                            2 to Palette.MarkTwo,
+                                        ).forEach { (g, col) ->
+                                            val c = summary.countByGrade[g] ?: 0
+                                            if (c > 0) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(c.toFloat())
+                                                        .fillMaxSize()
+                                                        .background(col),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        listOf(
+                                            5 to Palette.MarkFive,
+                                            4 to Palette.MarkFour,
+                                            3 to Palette.MarkThree,
+                                            2 to Palette.MarkTwo,
+                                        ).forEach { (g, col) ->
+                                            val c = summary.countByGrade[g] ?: 0
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = col.copy(alpha = 0.14f),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Text(
+                                                    text = "$g: $c",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = col,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val best = summary.bestSubject
+                                    val focus = summary.focusSubject
+                                    if (best != null || focus != null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            if (best != null) {
+                                                Text(
+                                                    text = "Лучший: ${best.first} (${GradeCalculator.formatAverage(best.second)})",
+                                                    fontSize = 11.sp,
+                                                    color = Palette.MarkFive,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            if (focus != null && focus.first != best?.first) {
+                                                Text(
+                                                    text = "Подтянуть: ${focus.first} (${GradeCalculator.formatAverage(focus.second)})",
+                                                    fontSize = 11.sp,
+                                                    color = Palette.MarkThree,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.End,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 items(rows, key = { it.first.subjectId }) { (subj, period) ->
                     val weighted = remember(period.marks) { GradeCalculator.fromGradeItems(period.marks) }
                     val avg = remember(weighted, period.value) {
@@ -592,9 +743,17 @@ private fun MarksByDateTab(
     onToggleSortByPlaced: (Boolean) -> Unit,
     onMarkClick: (DateMark) -> Unit,
 ) {
-    val grouped = remember(marks, sortByPlaced) {
+    var gradeFilter by remember { mutableStateOf<Int?>(null) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filteredMarks = remember(marks, gradeFilter, searchQuery) {
+        MarksAnalytics.filterDateMarks(marks, gradeFilter, searchQuery)
+    }
+
+    val grouped = remember(filteredMarks, sortByPlaced) {
         if (sortByPlaced) {
-            marks
+            filteredMarks
                 .sortedWith(
                     compareByDescending<DateMark> { it.placedSortMillis }
                         .thenByDescending { it.id }
@@ -603,7 +762,7 @@ private fun MarksByDateTab(
                 .entries
                 .sortedByDescending { it.key }
         } else {
-            marks
+            filteredMarks
                 .sortedWith(
                     compareByDescending<DateMark> { it.lessonDate.take(10) }
                         .thenByDescending { it.placedSortMillis }
@@ -616,7 +775,7 @@ private fun MarksByDateTab(
     }
 
     Column(Modifier.fillMaxSize()) {
-        // Two-mode date filter: "По выставлению" vs "По дате урока"
+        // Two-mode date filter: "По выставлению" vs "По дате урока" + search toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -650,11 +809,83 @@ private fun MarksByDateTab(
                 label = { Text("По дате урока", fontSize = 13.sp) },
                 shape = RoundedCornerShape(12.dp),
             )
+            Spacer(Modifier.weight(1f))
+            IconButton(
+                onClick = {
+                    showSearch = !showSearch
+                    if (!showSearch) searchQuery = ""
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                    contentDescription = "Поиск оценок",
+                    modifier = Modifier.size(19.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (showSearch) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Предмет, работа или комментарий...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, null)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            item(key = "all") {
+                FilterChip(
+                    selected = gradeFilter == null,
+                    onClick = { gradeFilter = null },
+                    label = { Text("Все (${marks.size})", fontSize = 12.sp) },
+                    shape = RoundedCornerShape(10.dp),
+                )
+            }
+            listOf(5, 4, 3, 2).forEach { g ->
+                item(key = "g_$g") {
+                    val cnt = marks.count { it.value.trim().toIntOrNull() == g }
+                    FilterChip(
+                        selected = gradeFilter == g,
+                        onClick = { gradeFilter = if (gradeFilter == g) null else g },
+                        label = {
+                            Text(
+                                text = "$g ($cnt)",
+                                fontSize = 12.sp,
+                                color = if (gradeFilter == g) Palette.gradeColor(g.toString()) else Color.Unspecified,
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                    )
+                }
+            }
         }
 
         if (grouped.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Оценок за последнее время пока нет", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = if (marks.isEmpty()) "Оценок за последнее время пока нет"
+                    else "По выбранному фильтру оценок нет",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         } else {
             LazyColumn(
@@ -781,9 +1012,8 @@ private fun QuarterCalculatorTab(
     val periods = remember(subjects) { extractOrderedPeriods(subjects) }
     var selectedPeriodIdx by remember(periods) { mutableIntStateOf(currentPeriodIndex(subjects, periods)) }
     var selectedWeight by remember { mutableIntStateOf(1) }
-    val addedMap = remember { mutableStateMapOf<Long, List<WeightedGrade>>() }
-
     val activeTitle = periods.getOrNull(selectedPeriodIdx)
+    val addedMap = remember(activeTitle) { mutableStateMapOf<Long, List<WeightedGrade>>() }
     val subjectEntries = remember(subjects, activeTitle) {
         subjects.mapNotNull { s ->
             val p = if (activeTitle != null) s.periods?.firstOrNull { it.title.trim() == activeTitle }
@@ -1146,6 +1376,7 @@ private fun SubjectCalculatorSheet(
             if (isModified) {
                 IconButton(onClick = {
                     selectedUid = null
+                    lastSelectedGrade = null
                     editableGrades.clear()
                     target.grades.forEachIndexed { i, g ->
                         editableGrades.add(EditableGrade(uid = i.toLong(), value = g.value, weight = g.weight, isSimulated = g.isSimulated))

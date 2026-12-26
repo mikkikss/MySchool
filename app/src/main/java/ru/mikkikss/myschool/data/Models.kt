@@ -756,4 +756,5 @@ data class AppSnapshot(
     val schoolDetails: SchoolDetails? = null,
     val classmates: List<ClassmateEntry> = emptyList(),
     val avatars: List<AvatarItem> = emptyList(),
+    val upcomingEvents: List<ScheduleEvent> = emptyList(),
 )

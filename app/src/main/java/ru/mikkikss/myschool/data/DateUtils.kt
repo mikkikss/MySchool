@@ -12,7 +12,7 @@ import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 object DateUtils {
-    private val RU = Locale("ru", "RU")
+    private val RU = Locale.forLanguageTag("ru-RU")
     private val ISO_DATE = DateTimeFormatter.ISO_LOCAL_DATE
     private val HUMAN_DAY = DateTimeFormatter.ofPattern("d MMMM", RU)
     private val SHORT_DAY = DateTimeFormatter.ofPattern("d MMM", RU)

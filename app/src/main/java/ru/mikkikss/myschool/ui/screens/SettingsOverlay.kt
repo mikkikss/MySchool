@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -67,6 +68,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -201,7 +203,47 @@ fun SettingsOverlay(
                 ) {
                     when (current) {
                         SettingsPage.ROOT -> {
-                            SettingsCategoryCard(Icons.Rounded.Settings, "Общие", "Расписание, перемены, порог округления") {
+                            uiState.availableUpdate?.let { upd ->
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .clickable {
+                                            val targetUrl = upd.apkDownloadUrl ?: upd.htmlUrl
+                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, targetUrl.toUri())) }
+                                        },
+                                    shape = RoundedCornerShape(22.dp),
+                                    border = BorderStroke(1.2.dp, Palette.MarkFive.copy(alpha = 0.55f)),
+                                    colors = CardDefaults.cardColors(containerColor = Palette.MarkFive.copy(alpha = 0.14f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.NewReleases,
+                                            contentDescription = null,
+                                            tint = Palette.MarkFive,
+                                            modifier = Modifier.padding(end = 12.dp).size(24.dp),
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Доступна версия ${upd.versionName}",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Palette.MarkFive,
+                                            )
+                                            Text(
+                                                text = "Нажми, чтобы скачать свежий APK с GitHub",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = Palette.MarkFive, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            SettingsCategoryCard(Icons.Rounded.Settings, "Общие", "Расписание, перемены, порог и данные") {
                                 page = SettingsPage.GENERAL
                             }
                             val aiSummary = remember(settings.preferLocalPhotoOcr, settings.localOcrProfileId, settings.aiApiKey, settings.aiBaseUrl, settings.aiModel) {
@@ -275,6 +317,9 @@ fun SettingsOverlay(
                                     }
                                 }
                             }
+
+                            // Storage & data management card
+                            StorageManagerCard(uiState = uiState, viewModel = viewModel)
                         }
 
                         SettingsPage.AI -> {
@@ -481,7 +526,7 @@ fun SettingsOverlay(
                         }
 
                         SettingsPage.ABOUT -> {
-                            AboutSectionContent()
+                            AboutSectionContent(uiState = uiState, viewModel = viewModel)
                         }
                     }
                 }
@@ -1227,7 +1272,143 @@ private fun AiSettingsPageContent(
 }
 
 @Composable
-fun AboutSectionContent() {
+private fun StorageManagerCard(
+    uiState: MainUiState,
+    viewModel: MainViewModel,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableStateOf(0) }
+    var confirmClearPhotos by remember { mutableStateOf(false) }
+    var confirmResetNames by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    val photosMb = remember(tick, uiState.customSchedules.size) { viewModel.store.schedulePhotosSizeBytes() / (1024.0 * 1024.0) }
+    val avatarsMb = remember(tick, uiState.customAvatars.size) { viewModel.store.avatarsSizeBytes() / (1024.0 * 1024.0) }
+    val snapMb = remember(tick, uiState.snapshot?.syncedAtMs) { viewModel.store.snapshotSizeBytes() / (1024.0 * 1024.0) }
+    val ocrMb = remember(tick) { LocalScheduleOcrEngine.installedTotalSizeMb(context) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Хранилище и данные", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = String.format(
+                    java.util.Locale.US,
+                    "Кэш дневника: %.2f МБ • Фото: %.1f МБ • Аватар: %.1f МБ • OCR: %.1f МБ",
+                    snapMb, photosMb, avatarsMb, ocrMb,
+                ),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            statusText?.let {
+                Text(it, fontSize = 12.sp, color = Palette.MarkFive, fontWeight = FontWeight.Medium)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.clearDetailsMemoryCache()
+                        statusText = "Временный кэш очищен"
+                        tick++
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Очистить кэш", fontSize = 12.sp, maxLines = 1)
+                }
+                if (uiState.customSchedules.isNotEmpty() || photosMb >= 0.05) {
+                    OutlinedButton(
+                        onClick = { confirmClearPhotos = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Удалить фото", fontSize = 12.sp, color = Palette.MarkTwo, maxLines = 1)
+                    }
+                }
+            }
+            if (uiState.classmateNames.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { confirmResetNames = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Сбросить имена одноклассников (${uiState.classmateNames.size})",
+                        fontSize = 12.sp,
+                        color = Palette.MarkTwo,
+                    )
+                }
+            }
+            if (ocrMb >= 0.5) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            LocalScheduleOcrEngine.deleteAllModels(context)
+                            statusText = "Локальные OCR-модели удалены"
+                            tick++
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Удалить локальные OCR-модели", fontSize = 12.sp)
+                }
+            }
+        }
+    }
+
+    if (confirmClearPhotos) {
+        AlertDialog(
+            onDismissRequest = { confirmClearPhotos = false },
+            title = { Text("Удалить фото-расписания?", fontWeight = FontWeight.Bold) },
+            text = { Text("Все сохранённые фотки и распознанные уроки будут удалены с телефона.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearPhotoSchedulesCache()
+                        statusText = "Фото-расписания удалены"
+                        confirmClearPhotos = false
+                        tick++
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.MarkTwo),
+                ) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearPhotos = false }) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (confirmResetNames) {
+        AlertDialog(
+            onDismissRequest = { confirmResetNames = false },
+            title = { Text("Сбросить имена?", fontWeight = FontWeight.Bold) },
+            text = { Text("Все вручную подписанные имена одноклассников будут очищены.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearClassmateNames()
+                        statusText = "Имена сброшены"
+                        confirmResetNames = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.MarkTwo),
+                ) { Text("Сбросить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmResetNames = false }) { Text("Отмена") }
+            },
+        )
+    }
+}
+
+@Composable
+fun AboutSectionContent(
+    uiState: MainUiState,
+    viewModel: MainViewModel,
+) {
     val context = LocalContext.current
     Column(
         modifier = Modifier
@@ -1307,7 +1488,53 @@ fun AboutSectionContent() {
         AboutLinkCard(Icons.Rounded.Code, Palette.AccentBlue, "Исходный код", "mikkikss/MySchool на GitHub") {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, REPO_URL.toUri())) }
         }
-        AboutLinkCard(Icons.Rounded.NewReleases, Palette.MarkFive, "Обновления и релизы", "Скачать свежий APK") {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val upd = uiState.availableUpdate
+                Button(
+                    onClick = {
+                        if (upd != null) {
+                            val url = upd.apkDownloadUrl ?: upd.htmlUrl
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                        } else {
+                            viewModel.checkForUpdates(manual = true)
+                        }
+                    },
+                    enabled = !uiState.checkingUpdate,
+                    shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (upd != null) Palette.MarkFive else Palette.AccentBlue,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (uiState.checkingUpdate) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Проверяем...", color = Color.White)
+                    } else if (upd != null) {
+                        Icon(Icons.Rounded.CloudDownload, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Скачать версию ${upd.versionName}", color = Color.White, fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Rounded.NewReleases, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Проверить обновления", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                uiState.updateCheckMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        fontSize = 12.sp,
+                        color = if (upd != null) Palette.MarkFive else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        AboutLinkCard(Icons.Rounded.NewReleases, Palette.MarkFive, "Обновления и релизы", "Все версии на GitHub") {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, RELEASES_URL.toUri())) }
         }
         AboutLinkCard(Icons.Rounded.BugReport, Palette.HomeworkOrange, "Сообщить о проблеме", "Открыть Issue или идею на GitHub") {

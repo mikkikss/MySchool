@@ -34,17 +34,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LocationCity
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Room
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,8 +85,10 @@ import ru.mikkikss.myschool.data.DiaryRepository
 import ru.mikkikss.myschool.data.EventMark
 import ru.mikkikss.myschool.data.HomeworkMaterial
 import ru.mikkikss.myschool.data.LessonDetails
+import ru.mikkikss.myschool.data.LessonTimeHelper
 import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.ScheduleEvent
+import ru.mikkikss.myschool.data.ShareReportFormatter
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
 import ru.mikkikss.myschool.ui.components.FullScreenPhotoDialog
@@ -117,6 +120,7 @@ fun ScheduleScreen(
     viewModel: MainViewModel,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val today = remember { DateUtils.today() }
     val baseMonday = remember(today) { DateUtils.mondayOf(today) }
     val initialDayPage = remember(today) { DAY_PAGER_CENTER + (today.dayOfWeek.value - 1).coerceIn(0, 6) }
@@ -333,6 +337,50 @@ fun ScheduleScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            val custom = uiState.customSchedules[selectedIso]
+                            val useCustom = custom != null && selectedIso !in preferDiaryDates
+                            val rows = if (useCustom && custom != null) {
+                                custom.lessons.map { l ->
+                                    val t = if (l.startTime.isNotBlank() && l.endTime.isNotBlank()) "${l.startTime}–${l.endTime}" else l.startTime
+                                    Triple(t, l.subject, PhotoScheduleParser.formatRoomLabel(l.room))
+                                }
+                            } else {
+                                uiState.weekEventsMap[selectedWeekKey].orEmpty()
+                                    .filter { it.startAt.startsWith(selectedIso) }
+                                    .sortedBy { it.startAt }
+                                    .map { ev ->
+                                        val t = if (ev.isAllDay == true) "Весь день"
+                                        else "${DateUtils.timeFromIso(ev.startAt)}–${DateUtils.timeFromIso(ev.finishAt)}"
+                                        val extraParts = buildList {
+                                            if (!ev.roomNumber.isNullOrBlank()) add("каб. ${ev.roomNumber}")
+                                            if (ev.controlWorkLabels.isNotEmpty()) add(ev.controlWorkLabels.joinToString(", "))
+                                        }
+                                        Triple(t, ev.subjectName ?: ev.title.orEmpty(), extraParts.joinToString(" • "))
+                                    }
+                            }
+                            sharePlainText(
+                                context,
+                                ShareReportFormatter.formatDayScheduleReport(selectedDate, rows),
+                                "Поделиться расписанием",
+                            )
+                        },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = "Поделиться днём",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -939,9 +987,32 @@ private fun CustomLessonCard(
                 )
 
                 val controlTags = matchedDiaryEvent?.controlWorkLabels.orEmpty()
-                if (controlTags.isNotEmpty()) {
+                val liveBadge = if (isToday) LessonTimeHelper.liveBadge(lesson.startTime, lesson.endTime) else null
+                if (controlTags.isNotEmpty() || liveBadge != null) {
                     Spacer(Modifier.height(6.dp))
-                    ControlWorkBadgesRow(controlTags)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (liveBadge != null) {
+                            val badgeColor = if (liveBadge.second) Palette.AccentBlue else Color(0xFF38B2AC)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = badgeColor.copy(alpha = 0.16f),
+                            ) {
+                                Text(
+                                    text = liveBadge.first,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        if (controlTags.isNotEmpty()) {
+                            ControlWorkBadgesRow(controlTags)
+                        }
+                    }
                 }
 
                 val descs = matchedDiaryEvent?.homework?.descriptions?.filter { it.isNotBlank() }.orEmpty()
@@ -1063,10 +1134,36 @@ private fun LessonCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
+                val isTodayEvent = event.startAt.startsWith(DateUtils.formatIso(DateUtils.today()))
+                val liveBadge = if (isTodayEvent && event.isLesson && event.isAllDay != true) {
+                    LessonTimeHelper.liveBadge(DateUtils.timeFromIso(event.startAt), DateUtils.timeFromIso(event.finishAt))
+                } else null
                 val controlTags = event.controlWorkLabels
-                if (controlTags.isNotEmpty()) {
+                if (controlTags.isNotEmpty() || liveBadge != null) {
                     Spacer(Modifier.height(7.dp))
-                    ControlWorkBadgesRow(controlTags)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (liveBadge != null) {
+                            val badgeColor = if (liveBadge.second) Palette.AccentBlue else Color(0xFF38B2AC)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = badgeColor.copy(alpha = 0.16f),
+                            ) {
+                                Text(
+                                    text = liveBadge.first,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        if (controlTags.isNotEmpty()) {
+                            ControlWorkBadgesRow(controlTags)
+                        }
+                    }
                 }
 
                 if (event.isLesson) {
@@ -1244,14 +1341,14 @@ private fun LessonDetailSheet(
                             }
                             if (!info.resolvedTopic.isNullOrBlank()) {
                                 Row(verticalAlignment = Alignment.Top) {
-                                    Icon(Icons.Rounded.MenuBook, null, Modifier.padding(top = 2.dp).size(16.dp), tint = Palette.AccentBlueSoft)
+                                    Icon(Icons.AutoMirrored.Rounded.MenuBook, null, Modifier.padding(top = 2.dp).size(16.dp), tint = Palette.AccentBlueSoft)
                                     Spacer(Modifier.width(8.dp))
                                     Text("Тема: ${info.resolvedTopic}", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                             if (!info.resolvedComment.isNullOrBlank()) {
                                 Row(verticalAlignment = Alignment.Top) {
-                                    Icon(Icons.Rounded.Notes, null, Modifier.padding(top = 2.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.AutoMirrored.Rounded.Notes, null, Modifier.padding(top = 2.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(Modifier.width(8.dp))
                                     Text(info.resolvedComment!!, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }

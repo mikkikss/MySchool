@@ -61,13 +61,20 @@ private class ScheduleWidgetFactory(
                 views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#5C85FF"))
                 views.setTextColor(R.id.widget_item_time, Color.parseColor("#A8C4FF"))
                 views.setTextColor(R.id.widget_item_subject, Color.parseColor("#FFFFFF"))
-                if (canShowInlineTag) {
-                    views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
-                    views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_blue)
-                    views.setTextViewText(R.id.widget_item_tag, "Сейчас")
-                    views.setTextColor(R.id.widget_item_tag, Color.parseColor("#B5CEFF"))
-                } else {
-                    views.setViewVisibility(R.id.widget_item_tag, View.GONE)
+                when {
+                    row.isControlWork -> {
+                        views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
+                        views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_next)
+                        views.setTextViewText(R.id.widget_item_tag, "КР")
+                        views.setTextColor(R.id.widget_item_tag, Color.parseColor("#FCD34D"))
+                    }
+                    canShowInlineTag -> {
+                        views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
+                        views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_blue)
+                        views.setTextViewText(R.id.widget_item_tag, "Сейчас")
+                        views.setTextColor(R.id.widget_item_tag, Color.parseColor("#B5CEFF"))
+                    }
+                    else -> views.setViewVisibility(R.id.widget_item_tag, View.GONE)
                 }
             }
             LessonTiming.NEXT -> {
@@ -75,13 +82,20 @@ private class ScheduleWidgetFactory(
                 views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#38B2AC"))
                 views.setTextColor(R.id.widget_item_time, Color.parseColor("#81E6D9"))
                 views.setTextColor(R.id.widget_item_subject, Color.parseColor("#F4F6FB"))
-                if (canShowInlineTag) {
-                    views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
-                    views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_next)
-                    views.setTextViewText(R.id.widget_item_tag, "Далее")
-                    views.setTextColor(R.id.widget_item_tag, Color.parseColor("#81E6D9"))
-                } else {
-                    views.setViewVisibility(R.id.widget_item_tag, View.GONE)
+                when {
+                    row.isControlWork -> {
+                        views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
+                        views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_next)
+                        views.setTextViewText(R.id.widget_item_tag, "КР")
+                        views.setTextColor(R.id.widget_item_tag, Color.parseColor("#FCD34D"))
+                    }
+                    canShowInlineTag -> {
+                        views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
+                        views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_next)
+                        views.setTextViewText(R.id.widget_item_tag, "Далее")
+                        views.setTextColor(R.id.widget_item_tag, Color.parseColor("#81E6D9"))
+                    }
+                    else -> views.setViewVisibility(R.id.widget_item_tag, View.GONE)
                 }
             }
             LessonTiming.PASSED -> {
@@ -93,10 +107,17 @@ private class ScheduleWidgetFactory(
             }
             LessonTiming.UPCOMING -> {
                 views.setInt(R.id.widget_item_root, "setBackgroundResource", R.drawable.widget_item_bg)
-                views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#4F5870"))
+                views.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor(if (row.isControlWork) "#F5A623" else "#4F5870"))
                 views.setTextColor(R.id.widget_item_time, Color.parseColor("#9AA3B8"))
                 views.setTextColor(R.id.widget_item_subject, Color.parseColor("#EAEFF9"))
-                views.setViewVisibility(R.id.widget_item_tag, View.GONE)
+                if (row.isControlWork) {
+                    views.setViewVisibility(R.id.widget_item_tag, View.VISIBLE)
+                    views.setInt(R.id.widget_item_tag, "setBackgroundResource", R.drawable.widget_pill_next)
+                    views.setTextViewText(R.id.widget_item_tag, "КР")
+                    views.setTextColor(R.id.widget_item_tag, Color.parseColor("#FCD34D"))
+                } else {
+                    views.setViewVisibility(R.id.widget_item_tag, View.GONE)
+                }
             }
         }
 

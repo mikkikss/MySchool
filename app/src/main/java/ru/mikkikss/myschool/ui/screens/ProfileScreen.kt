@@ -1,6 +1,10 @@
 package ru.mikkikss.myschool.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -308,7 +312,8 @@ fun ProfileScreen(
             ProfileMenuRow("Настройки", null, Icons.Rounded.Settings, Palette.AccentBlueSoft) {
                 viewModel.setSettingsVisible(true)
             }
-            ProfileMenuRow("О приложении", null, Icons.Rounded.Info, Color(0xFF4DA3FF)) {
+            val updateBadge = uiState.availableUpdate?.let { "v${it.versionName}" }
+            ProfileMenuRow("О приложении", updateBadge, Icons.Rounded.Info, Color(0xFF4DA3FF)) {
                 openedSheet = ProfileSheet.ABOUT
             }
         }
@@ -332,7 +337,7 @@ fun ProfileScreen(
                 ProfileSheet.TEACHERS -> TeachersSheet(uiState)
                 ProfileSheet.SCHOOL -> SchoolInfoSheet(uiState)
                 ProfileSheet.SWITCH_CHILD -> SwitchChildSheet(uiState, viewModel) { openedSheet = null }
-                ProfileSheet.ABOUT -> AboutSectionContent()
+                ProfileSheet.ABOUT -> AboutSectionContent(uiState, viewModel)
             }
         }
     }
@@ -455,6 +460,7 @@ private fun AvatarEditorSheet(
 
 @Composable
 private fun PersonalDataSheet(uiState: MainUiState) {
+    val context = LocalContext.current
     val child = uiState.activeChild ?: return
     Column(
         modifier = Modifier
@@ -465,21 +471,42 @@ private fun PersonalDataSheet(uiState: MainUiState) {
     ) {
         Text("Личные данные", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         InfoCard {
-            InfoLine("ФИО", child.fullName)
+            InfoLine("ФИО", child.fullName, onClick = { copyToClipboard(context, "ФИО", child.fullName) })
             if (child.birthDate.isNotBlank()) InfoLine("Дата рождения", child.birthDate)
             if (child.className.isNotBlank()) InfoLine("Класс", child.className)
             if (!child.enrollmentDate.isNullOrBlank()) InfoLine("Дата зачисления", child.enrollmentDate)
-            if (child.contractId != null && child.contractId > 0L) InfoLine("№ договора / лицевого счёта", child.contractId.toString())
-            if (!child.phone.isNullOrBlank()) InfoLine("Телефон", child.phone)
-            if (!child.email.isNullOrBlank()) InfoLine("Email", child.email)
-            if (!child.snils.isNullOrBlank()) InfoLine("СНИЛС", child.snils)
+            if (child.contractId != null && child.contractId > 0L) {
+                InfoLine("№ договора / лицевого счёта", child.contractId.toString(), onClick = {
+                    copyToClipboard(context, "№ договора", child.contractId.toString())
+                })
+            }
+            if (!child.phone.isNullOrBlank()) {
+                InfoLine("Телефон", child.phone, accent = true, onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:${child.phone}".toUri())) }
+                })
+            }
+            if (!child.email.isNullOrBlank()) {
+                InfoLine("Email", child.email, accent = true, onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, "mailto:${child.email}".toUri())) }
+                })
+            }
+            if (!child.snils.isNullOrBlank()) {
+                InfoLine("СНИЛС", child.snils, onClick = { copyToClipboard(context, "СНИЛС", child.snils) })
+            }
             uiState.session?.region?.let { InfoLine("Регион", "${it.title} (${it.code})") }
         }
+        Text(
+            text = "Нажми на поле, чтобы скопировать или открыть контакт",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
     }
 }
 
 @Composable
 private fun RepresentativesSheet(uiState: MainUiState) {
+    val context = LocalContext.current
     val reps = uiState.activeChild?.representatives.orEmpty()
     Column(
         modifier = Modifier
@@ -498,9 +525,19 @@ private fun RepresentativesSheet(uiState: MainUiState) {
             reps.forEach { rep ->
                 InfoCard {
                     Text(rep.fullName, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    if (!rep.phone.isNullOrBlank()) InfoLine("Телефон", rep.phone)
-                    if (!rep.email.isNullOrBlank()) InfoLine("Email", rep.email)
-                    if (!rep.snils.isNullOrBlank()) InfoLine("СНИЛС", rep.snils)
+                    if (!rep.phone.isNullOrBlank()) {
+                        InfoLine("Телефон", rep.phone, accent = true, onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:${rep.phone}".toUri())) }
+                        })
+                    }
+                    if (!rep.email.isNullOrBlank()) {
+                        InfoLine("Email", rep.email, accent = true, onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, "mailto:${rep.email}".toUri())) }
+                        })
+                    }
+                    if (!rep.snils.isNullOrBlank()) {
+                        InfoLine("СНИЛС", rep.snils, onClick = { copyToClipboard(context, "СНИЛС", rep.snils) })
+                    }
                 }
             }
         }
@@ -841,22 +878,25 @@ private fun SchoolInfoSheet(uiState: MainUiState) {
         )
         InfoCard {
             (school?.principal?.takeIf { it.isNotBlank() } ?: child?.school?.principal?.takeIf { it.isNotBlank() })?.let { InfoLine("Директор", it) }
-            school?.address?.address?.takeIf { it.isNotBlank() }?.let { InfoLine("Адрес", it) }
+            school?.address?.address?.takeIf { it.isNotBlank() }?.let { addr ->
+                InfoLine("Адрес", addr, onClick = { copyToClipboard(context, "Адрес", addr) })
+            }
             (school?.address?.district?.takeIf { it.isNotBlank() } ?: child?.school?.county?.takeIf { it.isNotBlank() })?.let { InfoLine("Район / округ", it) }
-            (school?.phone?.takeIf { it.isNotBlank() } ?: child?.school?.phone?.takeIf { it.isNotBlank() })?.let { InfoLine("Телефон", it) }
-            school?.email?.takeIf { it.isNotBlank() }?.let { InfoLine("Email", it) }
+            (school?.phone?.takeIf { it.isNotBlank() } ?: child?.school?.phone?.takeIf { it.isNotBlank() })?.let { phone ->
+                InfoLine("Телефон", phone, accent = true, onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:$phone".toUri())) }
+                })
+            }
+            school?.email?.takeIf { it.isNotBlank() }?.let { mail ->
+                InfoLine("Email", mail, accent = true, onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, "mailto:$mail".toUri())) }
+                })
+            }
             school?.websiteLink?.takeIf { it.isNotBlank() }?.let { site ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val url = if (site.startsWith("http")) site else "https://$site"
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
-                        }
-                ) {
-                    Text("Сайт", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(site, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.AccentBlueSoft)
-                }
+                InfoLine("Сайт", site, accent = true, onClick = {
+                    val url = if (site.startsWith("http")) site else "https://$site"
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                })
             }
         }
     }
@@ -994,9 +1034,33 @@ private fun InfoCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun InfoLine(label: String, value: String) {
-    Column {
+private fun InfoLine(
+    label: String,
+    value: String,
+    accent: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = if (onClick != null) {
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick)
+                .padding(vertical = 2.dp)
+        } else Modifier.fillMaxWidth(),
+    ) {
         Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(
+            text = value,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (accent) Palette.AccentBlueSoft else MaterialTheme.colorScheme.onSurface,
+        )
     }
+}
+
+private fun copyToClipboard(context: Context, label: String, value: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText(label, value))
+    Toast.makeText(context, "Скопировано: $label", Toast.LENGTH_SHORT).show()
 }

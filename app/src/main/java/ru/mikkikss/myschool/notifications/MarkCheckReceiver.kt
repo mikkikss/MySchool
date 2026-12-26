@@ -86,6 +86,14 @@ object MarkNotifier {
 
 class MarkCheckReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
+            val store = LocalStore(context)
+            val session = store.getSession()
+            if (session != null && !session.isDemo) {
+                MarkNotifier.reschedule(context, store.loadSettings())
+            }
+            return
+        }
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -112,15 +120,15 @@ class MarkCheckReceiver : BroadcastReceiver() {
                     ).payload
                 }.getOrNull() ?: return@launch
 
-                val known = store.getKnownMarkIds()
+                val known = store.getKnownMarkIds(session.regionId, child.studentId)
                 if (known.isEmpty()) {
-                    store.saveKnownMarkIds(marks.map { it.id }.toSet())
+                    store.saveKnownMarkIds(marks.map { it.id }.toSet(), session.regionId, child.studentId)
                     return@launch
                 }
 
                 val newMarks = marks.filter { it.id !in known }
                 if (newMarks.isEmpty()) return@launch
-                store.saveKnownMarkIds(known + marks.map { it.id })
+                store.saveKnownMarkIds(known + marks.map { it.id }, session.regionId, child.studentId)
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -154,10 +162,13 @@ class MarkCheckReceiver : BroadcastReceiver() {
                         .setSmallIcon(R.drawable.ic_launcher_monochrome)
                         .setContentTitle(title)
                         .setContentText(body)
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                         .setContentIntent(tapPi)
                         .setAutoCancel(true)
                         .build()
-                    nm.notify(m.id.toInt(), notif)
+                    val notifId = (m.id xor (m.id ushr 32)).toInt()
+                    nm.notify(notifId, notif)
                 }
             } finally {
                 pending.finish()

@@ -86,6 +86,10 @@ class LocalStore(context: Context) {
     fun clearSession() {
         authPrefs.edit { clear() }
         runCatching { if (snapshotFile.exists()) snapshotFile.delete() }
+        settingsPrefs.edit {
+            remove("known_mark_ids")
+            settingsPrefs.all.keys.filter { it.startsWith("known_mark_ids_") }.forEach { remove(it) }
+        }
     }
 
     // --- Offline snapshot cache ---
@@ -208,6 +212,11 @@ class LocalStore(context: Context) {
         return map
     }
 
+    fun clearClassmateNames(): Map<String, String> {
+        settingsPrefs.edit { remove("classmate_names_json") }
+        return emptyMap()
+    }
+
     // --- Custom user avatars ---
 
     fun loadCustomAvatars(): Map<String, String> {
@@ -229,16 +238,49 @@ class LocalStore(context: Context) {
         return map
     }
 
-    // --- Known marks for notifications ---
+    // --- Known marks for notifications (scoped by region + student) ---
 
-    fun getKnownMarkIds(): Set<Long> {
-        val raw = settingsPrefs.getStringSet("known_mark_ids", emptySet()).orEmpty()
-        return raw.mapNotNull { it.toLongOrNull() }.toSet()
+    private fun knownMarksKey(regionId: String?, studentId: Long?): String =
+        if (!regionId.isNullOrBlank() && studentId != null && studentId > 0L) {
+            "known_mark_ids_${regionId}_$studentId"
+        } else {
+            "known_mark_ids"
+        }
+
+    fun getKnownMarkIds(regionId: String? = null, studentId: Long? = null): Set<Long> {
+        val key = knownMarksKey(regionId, studentId)
+        val raw = settingsPrefs.getStringSet(key, null)
+            ?: if (key != "known_mark_ids") settingsPrefs.getStringSet("known_mark_ids", emptySet()) else emptySet()
+        return raw.orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
     }
 
-    fun saveKnownMarkIds(ids: Set<Long>) {
+    fun saveKnownMarkIds(ids: Set<Long>, regionId: String? = null, studentId: Long? = null) {
+        val key = knownMarksKey(regionId, studentId)
         settingsPrefs.edit {
-            putStringSet("known_mark_ids", ids.map { it.toString() }.toSet())
+            putStringSet(key, ids.map { it.toString() }.toSet())
         }
+    }
+
+    // --- Storage usage helpers ---
+
+    private fun dirSizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    fun schedulePhotosSizeBytes(): Long = dirSizeBytes(schedulePhotosDir)
+    fun avatarsSizeBytes(): Long = dirSizeBytes(avatarsDir)
+    fun snapshotSizeBytes(): Long = if (snapshotFile.exists()) snapshotFile.length() else 0L
+
+    fun clearSchedulePhotosCache(): Map<String, CustomDaySchedule> {
+        runCatching {
+            schedulePhotosDir.listFiles()?.forEach { it.delete() }
+            if (customSchedulesFile.exists()) customSchedulesFile.delete()
+        }
+        return emptyMap()
+    }
+
+    fun clearSnapshotFile() {
+        runCatching { if (snapshotFile.exists()) snapshotFile.delete() }
     }
 }

@@ -106,6 +106,19 @@ class DiaryRepository(
                     )
                 }
 
+                val nextMonday = monday.plusWeeks(1)
+                val nextSunday = nextMonday.plusDays(6)
+                val upcomingEventsJob = async {
+                    fetchWeekEventsWithControlWorks(
+                        api = api,
+                        token = session.token,
+                        studentId = child.studentId,
+                        personId = child.contingentGuid,
+                        beginDate = DateUtils.formatIso(nextMonday),
+                        endDate = DateUtils.formatIso(nextSunday),
+                    )
+                }
+
                 val marksDateJob = async {
                     runCatching {
                         api.getMarksByDate(
@@ -233,6 +246,10 @@ class DiaryRepository(
                 val weekEvents = eventsJob.await()
                     ?: weekCache[DateUtils.formatIso(monday)]
                     ?: store.loadSnapshot(region.id)?.weekEvents.orEmpty()
+                val nextMonKey = DateUtils.formatIso(nextMonday)
+                val upcomingEvents = upcomingEventsJob.await()
+                    ?: weekCache[nextMonKey]
+                    ?: store.loadSnapshot(region.id)?.upcomingEvents.orEmpty()
                 val classRank = classRankJob.await()
                 val subjectMarksList = subjectMarksJob.await()
                 val mergedHolidays = buildMap {
@@ -241,6 +258,9 @@ class DiaryRepository(
                 }
                 if (weekEvents.isNotEmpty() || !weekCache.containsKey(DateUtils.formatIso(monday))) {
                     weekCache[DateUtils.formatIso(monday)] = weekEvents
+                }
+                if (upcomingEvents.isNotEmpty() || !weekCache.containsKey(nextMonKey)) {
+                    weekCache[nextMonKey] = upcomingEvents
                 }
                 if (classRank.isNotEmpty()) {
                     quarterRankingCache[todayStr] = classRank
@@ -265,6 +285,7 @@ class DiaryRepository(
                     schoolDetails = schoolInfoJob.await(),
                     classmates = classmatesJob.await(),
                     avatars = avatarsJob.await(),
+                    upcomingEvents = upcomingEvents,
                 )
             }
 

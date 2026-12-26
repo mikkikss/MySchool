@@ -35,6 +35,7 @@ data class WidgetLessonRow(
     val subject: String,
     val room: String,
     val timing: LessonTiming,
+    val isControlWork: Boolean = false,
 )
 
 data class WidgetDayState(
@@ -49,7 +50,7 @@ data class WidgetDayState(
 )
 
 object WidgetScheduleResolver {
-    private val RU_LOCALE = Locale("ru", "RU")
+    private val RU_LOCALE = Locale.forLanguageTag("ru-RU")
 
     /**
      * Capitalizes subject names and makes overly verbose official diary names readable
@@ -130,22 +131,33 @@ object WidgetScheduleResolver {
     ): WidgetDayState {
         val dateIso = DateUtils.formatIso(date)
         val now = LocalTime.now()
-        val diaryDay = snap?.weekEvents.orEmpty()
+        val allSnapEvents = snap?.weekEvents.orEmpty() + snap?.upcomingEvents.orEmpty()
+        val diaryDay = allSnapEvents
             .filter { it.startAt.startsWith(dateIso) }
+            .distinctBy { "${it.id}_${it.startAt}" }
             .sortedBy { it.startAt }
 
-        data class RawRow(val num: Int, val st: String, val en: String, val subj: String, val room: String)
+        data class RawRow(
+            val num: Int,
+            val st: String,
+            val en: String,
+            val subj: String,
+            val room: String,
+            val isControl: Boolean,
+        )
 
         val rawRows = run {
             val custom = customMap[dateIso]
             if (custom != null && custom.lessons.isNotEmpty()) {
-                custom.lessons.map { l ->
+                val matched = PhotoScheduleParser.matchDayLessons(custom.lessons, diaryDay)
+                custom.lessons.mapIndexed { idx, l ->
                     RawRow(
                         num = l.number,
                         st = l.startTime,
                         en = l.endTime,
                         subj = formatWidgetSubject(l.subject),
                         room = PhotoScheduleParser.normalizeRoom(l.room),
+                        isControl = matched.getOrNull(idx)?.controlWorkLabels?.isNotEmpty() == true,
                     )
                 }
             } else {
@@ -156,6 +168,7 @@ object WidgetScheduleResolver {
                         en = DateUtils.timeFromIso(ev.finishAt),
                         subj = formatWidgetSubject(ev.subjectName ?: ev.title.orEmpty()),
                         room = PhotoScheduleParser.normalizeRoom(ev.roomNumber),
+                        isControl = ev.controlWorkLabels.isNotEmpty(),
                     )
                 }
             }
@@ -214,6 +227,7 @@ object WidgetScheduleResolver {
                 subject = r.subj,
                 room = r.room,
                 timing = timing,
+                isControlWork = r.isControl,
             )
         }
 

@@ -23,8 +23,11 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import kotlin.math.min
+import ru.mikkikss.myschool.BuildConfig
 import ru.mikkikss.myschool.data.AppSettings
 import ru.mikkikss.myschool.data.AppSnapshot
+import ru.mikkikss.myschool.data.AppUpdateChecker
+import ru.mikkikss.myschool.data.AppUpdateInfo
 import ru.mikkikss.myschool.data.AuthExpiredException
 import ru.mikkikss.myschool.data.AuthSession
 import ru.mikkikss.myschool.data.CustomDaySchedule
@@ -48,6 +51,7 @@ import ru.mikkikss.myschool.widget.ScheduleWidgetProvider
 import java.io.File
 import java.time.LocalDate
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 enum class MainTab(val label: String) {
     SCHEDULE("Расписание"),
@@ -98,6 +102,9 @@ data class MainUiState(
     val customAvatars: Map<String, String> = emptyMap(),
     val avatarUpdating: Boolean = false,
     val avatarStatusMessage: String? = null,
+    val availableUpdate: AppUpdateInfo? = null,
+    val checkingUpdate: Boolean = false,
+    val updateCheckMessage: String? = null,
 ) {
     val activeChild: StudentProfile?
         get() {
@@ -122,7 +129,7 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val store = LocalStore(application)
     val repo = DiaryRepository(store)
-    private val enrichedControlDates = mutableSetOf<String>()
+    private val enrichedControlDates = ConcurrentHashMap.newKeySet<String>()
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -140,18 +147,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (existing != null) {
             restoreAndSync(existing)
         }
+        checkForUpdates(manual = false)
     }
 
     private fun restoreAndSync(session: AuthSession) {
         val cached = if (!session.isDemo) store.loadSnapshot(session.regionId) else null
         if (cached != null) {
-            val monKey = DateUtils.formatIso(DateUtils.mondayOf(DateUtils.today()))
+            val mon = DateUtils.mondayOf(DateUtils.today())
+            val monKey = DateUtils.formatIso(mon)
+            val nextMonKey = DateUtils.formatIso(mon.plusWeeks(1))
+            val preloaded = buildMap {
+                put(monKey, cached.weekEvents)
+                if (cached.upcomingEvents.isNotEmpty()) put(nextMonKey, cached.upcomingEvents)
+            }
             _uiState.update {
                 it.copy(
                     session = session,
                     snapshot = cached,
                     isInitialLoading = false,
-                    weekEventsMap = it.weekEventsMap + (monKey to cached.weekEvents),
+                    weekEventsMap = it.weekEventsMap + preloaded,
                     quarterRankings = if (cached.classRanking.isNotEmpty()) {
                         it.quarterRankings + (DateUtils.formatIso(DateUtils.today()) to cached.classRanking)
                     } else it.quarterRankings,
@@ -176,10 +190,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = repo.syncAll(session)
             res.onSuccess { snap ->
-                val monKey = DateUtils.formatIso(DateUtils.mondayOf(DateUtils.today()))
+                val mon = DateUtils.mondayOf(DateUtils.today())
+                val monKey = DateUtils.formatIso(mon)
+                val nextMonKey = DateUtils.formatIso(mon.plusWeeks(1))
                 val todayKey = DateUtils.formatIso(DateUtils.today())
-                if (!session.isDemo && snap.marksByDate.isNotEmpty()) {
-                    store.saveKnownMarkIds(snap.marksByDate.map { it.id }.toSet())
+                val activeKid = snap.profile.children.getOrNull(session.childIndex)
+                    ?: snap.profile.children.firstOrNull()
+                if (!session.isDemo && snap.marksByDate.isNotEmpty() && activeKid != null) {
+                    val prevKnown = store.getKnownMarkIds(session.regionId, activeKid.studentId)
+                    store.saveKnownMarkIds(
+                        prevKnown + snap.marksByDate.map { it.id },
+                        session.regionId,
+                        activeKid.studentId,
+                    )
+                }
+                val newWeeks = buildMap {
+                    put(monKey, snap.weekEvents)
+                    if (snap.upcomingEvents.isNotEmpty()) put(nextMonKey, snap.upcomingEvents)
                 }
                 _uiState.update {
                     it.copy(
@@ -187,7 +214,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isInitialLoading = false,
                         isSyncing = false,
                         syncError = null,
-                        weekEventsMap = it.weekEventsMap + (monKey to snap.weekEvents),
+                        weekEventsMap = it.weekEventsMap + newWeeks,
                         quarterRankings = if (snap.classRanking.isNotEmpty()) {
                             it.quarterRankings + (todayKey to snap.classRanking)
                         } else it.quarterRankings,
@@ -253,7 +280,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loginWithToken(token: String, region: Region) {
-        val session = AuthSession(regionId = region.id, token = token.trim(), isDemo = false)
+        val clean = token.trim()
+        if (clean.isBlank()) return
+        repo.clearMemoryCaches()
+        enrichedControlDates.clear()
+        _uiState.update {
+            it.copy(
+                snapshot = null,
+                weekEventsMap = emptyMap(),
+                quarterRankings = emptyMap(),
+                quarterRankingFailed = emptySet(),
+                homeworkDoneOverrides = emptyMap(),
+            )
+        }
+        val session = AuthSession(regionId = region.id, token = clean, isDemo = false)
         store.saveSession(session)
         restoreAndSync(session)
     }
@@ -550,11 +590,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleHomeworkDone(hwEntryStudentId: Long, newDone: Boolean) {
         val session = _uiState.value.session ?: return
+        val previous = _uiState.value.homeworkDoneOverrides[hwEntryStudentId]
         _uiState.update {
             it.copy(homeworkDoneOverrides = it.homeworkDoneOverrides + (hwEntryStudentId to newDone))
         }
         viewModelScope.launch {
-            repo.toggleHomeworkDone(session, hwEntryStudentId, newDone)
+            repo.toggleHomeworkDone(session, hwEntryStudentId, newDone).onFailure {
+                _uiState.update { st ->
+                    val restored = if (previous == null) {
+                        st.homeworkDoneOverrides - hwEntryStudentId
+                    } else {
+                        st.homeworkDoneOverrides + (hwEntryStudentId to previous)
+                    }
+                    st.copy(homeworkDoneOverrides = restored)
+                }
+            }
         }
     }
 
@@ -703,6 +753,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun renameClassmate(personId: String, newName: String) {
         val updated = store.saveClassmateName(personId, newName)
         _uiState.update { it.copy(classmateNames = updated) }
+    }
+
+    fun clearClassmateNames() {
+        val updated = store.clearClassmateNames()
+        _uiState.update { it.copy(classmateNames = updated) }
+    }
+
+    fun clearPhotoSchedulesCache() {
+        val updated = store.clearSchedulePhotosCache()
+        _uiState.update { it.copy(customSchedules = updated) }
+        ScheduleWidgetProvider.refreshAll(getApplication())
+    }
+
+    fun clearDetailsMemoryCache() {
+        repo.markDetailsCache.clear()
+        repo.lessonDetailsCache.clear()
+        repo.quarterRankingCache.clear()
+    }
+
+    // --- GitHub Update Checker ---
+
+    fun checkForUpdates(manual: Boolean = false) {
+        if (_uiState.value.checkingUpdate) return
+        if (manual) {
+            _uiState.update { it.copy(checkingUpdate = true, updateCheckMessage = null) }
+        } else {
+            _uiState.update { it.copy(checkingUpdate = true) }
+        }
+        viewModelScope.launch {
+            val res = AppUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+            res.onSuccess { info ->
+                _uiState.update {
+                    it.copy(
+                        checkingUpdate = false,
+                        availableUpdate = info ?: if (manual) null else it.availableUpdate,
+                        updateCheckMessage = when {
+                            info != null -> "Доступна версия ${info.versionName}"
+                            manual -> "Установлена последняя версия (${BuildConfig.VERSION_NAME})"
+                            else -> null
+                        },
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        checkingUpdate = false,
+                        updateCheckMessage = if (manual) "Не удалось проверить обновления" else null,
+                    )
+                }
+            }
+        }
     }
 
     // --- Settings ---

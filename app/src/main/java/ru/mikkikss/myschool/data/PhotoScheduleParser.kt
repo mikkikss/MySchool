@@ -130,7 +130,7 @@ object PhotoScheduleParser {
             if (lower == shortKey || lower == "$shortKey.") return full
         }
         return trimmed.replaceFirstChar { ch ->
-            if (ch.isLowerCase()) ch.titlecase(Locale("ru")) else ch.toString()
+            if (ch.isLowerCase()) ch.titlecase(Locale.forLanguageTag("ru")) else ch.toString()
         }
     }
 

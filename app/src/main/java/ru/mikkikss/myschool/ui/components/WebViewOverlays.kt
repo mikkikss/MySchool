@@ -10,6 +10,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +63,14 @@ fun AuthWebViewOverlay(
     var isLoading by remember { mutableStateOf(true) }
     var captured by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.stopLoading()
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
 
     val tryIntercept: (Uri?) -> Boolean = { uri ->
         if (uri != null && !captured && (uri.scheme == "dnevnik-mes" || uri.scheme == "dnevnik-myschool")) {
@@ -191,6 +201,20 @@ fun MaterialWebViewOverlay(
     val clipboard = LocalClipboardManager.current
     var currentUrl by remember { mutableStateOf(initialUrl) }
     var progress by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.stopLoading()
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
+
+    BackHandler(enabled = true) {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) wv.goBack() else onDismiss()
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -267,13 +291,24 @@ fun MaterialWebViewOverlay(
                                 }
                             }
                             webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val u = request?.url ?: return false
+                                    val scheme = u.scheme?.lowercase()
+                                    if (scheme == "http" || scheme == "https") return false
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, u)) }
+                                    return true
+                                }
+
                                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                     if (!url.isNullOrBlank()) currentUrl = url
                                     super.doUpdateVisitedHistory(view, url, isReload)
                                 }
                             }
                             loadUrl(initialUrl)
-                        }
+                        }.also { webViewRef = it }
                     },
                 )
             }

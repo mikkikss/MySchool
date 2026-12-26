@@ -113,6 +113,7 @@ fun MainAppShell(
         bottomBar = {
             MySchoolBottomBar(
                 activeTab = uiState.activeTab,
+                hasUpdate = uiState.availableUpdate != null,
                 onSelect = viewModel::selectTab,
             )
         },
@@ -130,14 +131,28 @@ fun MainAppShell(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { viewModel.refreshData(isBackground = true) },
                 ) {
-                    Text(
-                        text = if (syncTime.isNotBlank()) "Офлайн-режим • кэш от $syncTime" else "Офлайн-режим",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (syncTime.isNotBlank()) "Офлайн-режим • кэш от $syncTime" else "Офлайн-режим",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "Повторить",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Palette.AccentBlueSoft,
+                        )
+                    }
                 }
             }
 
@@ -246,6 +261,7 @@ private fun tabIcons(tab: MainTab): Pair<ImageVector, ImageVector> = when (tab) 
 @Composable
 private fun MySchoolBottomBar(
     activeTab: MainTab,
+    hasUpdate: Boolean,
     onSelect: (MainTab) -> Unit,
 ) {
     Surface(
@@ -275,12 +291,23 @@ private fun MySchoolBottomBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Icon(
-                        imageVector = if (selected) filledIcon else outlinedIcon,
-                        contentDescription = tab.label,
-                        tint = tint,
-                        modifier = Modifier.size(24.dp),
-                    )
+                    Box {
+                        Icon(
+                            imageVector = if (selected) filledIcon else outlinedIcon,
+                            contentDescription = tab.label,
+                            tint = tint,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        if (hasUpdate && tab == MainTab.PROFILE) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Palette.MarkFive),
+                            )
+                        }
+                    }
                     Text(
                         text = tab.label,
                         fontSize = 11.sp,

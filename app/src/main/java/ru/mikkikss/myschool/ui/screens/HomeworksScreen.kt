@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -31,8 +32,10 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.NoteAlt
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Button
@@ -41,10 +44,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -69,6 +76,8 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.DiaryRepository
+import ru.mikkikss.myschool.data.HomeworkFilterHelper
+import ru.mikkikss.myschool.data.HomeworkFilterMode
 import ru.mikkikss.myschool.data.HomeworkItem
 import ru.mikkikss.myschool.data.HomeworkMaterial
 import ru.mikkikss.myschool.ui.MainUiState
@@ -84,16 +93,33 @@ fun HomeworksScreen(
     val context = LocalContext.current
     val homeworks = uiState.snapshot?.homeworks.orEmpty()
     var selectedHomework by remember { mutableStateOf<HomeworkItem?>(null) }
+    var filterMode by remember { mutableStateOf(HomeworkFilterMode.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showSearch by remember { mutableStateOf(false) }
 
-    val groupedByDay = remember(homeworks) {
-        homeworks
+    val totalCount = homeworks.size
+    val doneCount = remember(homeworks, uiState.homeworkDoneOverrides) {
+        homeworks.count { uiState.homeworkDoneOverrides[it.homeworkEntryStudentId] ?: it.isDone }
+    }
+
+    val filtered = remember(homeworks, filterMode, searchQuery, uiState.homeworkDoneOverrides) {
+        HomeworkFilterHelper.filter(
+            items = homeworks,
+            mode = filterMode,
+            query = searchQuery,
+            isDoneProvider = { uiState.homeworkDoneOverrides[it.homeworkEntryStudentId] ?: it.isDone },
+        )
+    }
+
+    val groupedByDay = remember(filtered) {
+        filtered
             .sortedBy { it.date }
             .groupBy { it.date }
             .entries
             .toList()
     }
 
-    if (groupedByDay.isEmpty()) {
+    if (homeworks.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 text = "На ближайшую неделю заданий пока нет",
@@ -104,15 +130,122 @@ fun HomeworksScreen(
     } else {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(key = "hw_header_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Выполнено $doneCount из $totalCount",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    val pct = if (totalCount > 0) (doneCount * 100 / totalCount) else 0
+                                    Text(
+                                        text = "$pct%",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (pct == 100) Palette.MarkFive else Palette.AccentBlueSoft,
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            showSearch = !showSearch
+                                            if (!showSearch) searchQuery = ""
+                                        },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                                            contentDescription = "Поиск заданий",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { if (totalCount > 0) doneCount.toFloat() / totalCount else 0f },
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                color = if (doneCount == totalCount && totalCount > 0) Palette.MarkFive else Palette.AccentBlue,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            )
+                        }
+                    }
+
+                    if (showSearch) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Поиск по предмету или тексту...") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Rounded.Close, null)
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(HomeworkFilterMode.entries) { mode ->
+                            FilterChip(
+                                selected = filterMode == mode,
+                                onClick = { filterMode = mode },
+                                label = { Text(mode.label, fontSize = 12.sp) },
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (groupedByDay.isEmpty()) {
+                item(key = "hw_empty_filtered") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = when (filterMode) {
+                                HomeworkFilterMode.PENDING -> "Все задания выполнены!"
+                                HomeworkFilterMode.DONE -> "Пока нет выполненных заданий"
+                                HomeworkFilterMode.WITH_MATERIALS -> "Заданий с материалами не найдено"
+                                HomeworkFilterMode.ALL -> "Ничего не найдено"
+                            },
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             items(groupedByDay, key = { it.key }) { (dateStr, itemsForDay) ->
                 val date = DateUtils.parseIsoDate(dateStr) ?: DateUtils.today()
                 val diffDays = DateUtils.daysBetweenToday(date)
                 val showClock = diffDays == 0 || diffDays == 1
                 val dayUpper = DateUtils.humanDayUpper(date)
                 val subtitle = DateUtils.relativeDaySubtitle(date)
+                val dayDoneCount = itemsForDay.count { uiState.homeworkDoneOverrides[it.homeworkEntryStudentId] ?: it.isDone }
                 val bySubject = remember(itemsForDay) { itemsForDay.groupBy { it.subjectName } }
 
                 Card(
@@ -163,28 +296,44 @@ fun HomeworksScreen(
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = {
-                                    val shareBody = buildString {
-                                        append("ДЗ на $dayUpper ($subtitle)\n\n")
-                                        bySubject.forEach { (subj, list) ->
-                                            append("$subj:\n")
-                                            list.forEach { hw ->
-                                                append("• ${hw.description.ifBlank { hw.homework }}\n")
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (dayDoneCount == itemsForDay.size) Palette.MarkFive.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Text(
+                                        text = "$dayDoneCount/${itemsForDay.size}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (dayDoneCount == itemsForDay.size) Palette.MarkFive
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val shareBody = buildString {
+                                            append("ДЗ на $dayUpper ($subtitle)\n\n")
+                                            bySubject.forEach { (subj, list) ->
+                                                append("$subj:\n")
+                                                list.forEach { hw ->
+                                                    append("• ${hw.description.ifBlank { hw.homework }}\n")
+                                                }
+                                                append("\n")
                                             }
-                                            append("\n")
-                                        }
-                                    }.trim()
-                                    sharePlainText(context, shareBody, "Поделиться ДЗ")
-                                },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Share,
-                                    contentDescription = "Поделиться",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                        }.trim()
+                                        sharePlainText(context, shareBody, "Поделиться ДЗ")
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Share,
+                                        contentDescription = "Поделиться",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
 
