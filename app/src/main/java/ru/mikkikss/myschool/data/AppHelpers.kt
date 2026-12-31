@@ -405,3 +405,28 @@ object ScheduleNavigationHelper {
         if (DateUtils.mondayOf(selectedDate) == visibleWeekMonday) selectedDate else visibleWeekMonday.plusDays(3)
 }
 
+object FestiveSeason {
+    fun isWinterHolidayWindow(date: LocalDate = DateUtils.today()): Boolean =
+        (date.monthValue == 12 && date.dayOfMonth >= 15) ||
+            (date.monthValue == 1 && date.dayOfMonth <= 15)
+
+    fun isFestiveActive(
+        mode: FestiveThemeMode,
+        date: LocalDate = DateUtils.today(),
+    ): Boolean = when (mode) {
+        FestiveThemeMode.ON -> true
+        FestiveThemeMode.OFF -> false
+        FestiveThemeMode.AUTO -> isWinterHolidayWindow(date)
+    }
+
+    fun greetingCopy(date: LocalDate = DateUtils.today()): Pair<String, String> = when (date.monthValue) {
+        1 -> "С Новым ${date.year} годом!" to "Пусть оценки радуют, а каникулы пройдут отлично"
+        12 -> {
+            val nextYear = date.year + 1
+            val daysLeft = ChronoUnit.DAYS.between(date, LocalDate.of(nextYear, 1, 1)).toInt().coerceAtLeast(1)
+            "Скоро Новый $nextYear год" to "До праздника осталось $daysLeft дн. • зимний режим включён"
+        }
+        else -> "Зимнее настроение" to "Новогоднее оформление активно в настройках"
+    }
+}
+

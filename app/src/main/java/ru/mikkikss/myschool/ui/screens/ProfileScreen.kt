@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import coil.compose.AsyncImage
+import ru.mikkikss.myschool.data.FestiveSeason
 import ru.mikkikss.myschool.data.TeacherInfo
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
@@ -94,6 +95,7 @@ fun ProfileScreen(
 ) {
     val child = uiState.activeChild ?: return
     val avatarModel = uiState.activeAvatarModel
+    val isFestive = FestiveSeason.isFestiveActive(uiState.settings.festiveThemeMode)
     val bgColor = MaterialTheme.colorScheme.background
     val cardColor = MaterialTheme.colorScheme.surfaceContainer
     var openedSheet by remember { mutableStateOf<ProfileSheet?>(null) }
@@ -193,6 +195,13 @@ fun ProfileScreen(
                         .clip(CircleShape)
                         .background(Palette.AvatarBlue)
                         .border(4.dp, bgColor, CircleShape)
+                        .then(
+                            if (isFestive) Modifier.border(
+                                2.dp,
+                                Palette.Gold.copy(alpha = 0.7f),
+                                CircleShape,
+                            ) else Modifier
+                        )
                         .clickable {
                             viewModel.clearAvatarStatus()
                             openedSheet = ProfileSheet.AVATAR

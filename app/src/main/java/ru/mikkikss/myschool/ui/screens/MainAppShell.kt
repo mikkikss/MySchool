@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,10 +57,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import ru.mikkikss.myschool.data.DateUtils
+import ru.mikkikss.myschool.data.FestiveSeason
 import ru.mikkikss.myschool.ui.MainTab
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
 import ru.mikkikss.myschool.ui.UpdateDownloadPhase
+import ru.mikkikss.myschool.ui.components.FestiveGarlandStrip
+import ru.mikkikss.myschool.ui.components.FestiveGreetingCard
+import ru.mikkikss.myschool.ui.components.FestiveTabIcon
+import ru.mikkikss.myschool.ui.components.FireworksOverlay
+import ru.mikkikss.myschool.ui.components.WinterAtmosphereLayer
 import ru.mikkikss.myschool.ui.theme.Palette
 
 @Composable
@@ -103,132 +110,169 @@ fun MainAppShell(
         return
     }
 
-    Scaffold(
-        topBar = {
-            if (uiState.activeTab != MainTab.PROFILE) {
-                StudentCompactTopBar(uiState = uiState, viewModel = viewModel)
-            } else {
-                Spacer(Modifier.statusBarsPadding())
-            }
-        },
-        bottomBar = {
-            MySchoolBottomBar(
-                activeTab = uiState.activeTab,
-                hasUpdate = uiState.availableUpdate != null,
-                onSelect = viewModel::selectTab,
+    val isFestive = FestiveSeason.isFestiveActive(uiState.settings.festiveThemeMode)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        if (isFestive) {
+            WinterAtmosphereLayer(
+                snowEnabled = uiState.settings.festiveSnowEnabled,
+                modifier = Modifier.fillMaxSize(),
             )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
-        ) {
-            if (!uiState.syncError.isNullOrBlank()) {
-                val syncTime = DateUtils.formatSyncTime(uiState.snapshot.syncedAtMs)
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { viewModel.refreshData(isBackground = true) },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (syncTime.isNotBlank()) "Офлайн-режим • кэш от $syncTime" else "Офлайн-режим",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "Повторить",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Palette.AccentBlueSoft,
-                        )
+        }
+
+        Scaffold(
+            topBar = {
+                if (uiState.activeTab != MainTab.PROFILE) {
+                    Column(Modifier.statusBarsPadding()) {
+                        if (isFestive) FestiveGarlandStrip()
+                        StudentCompactTopBar(uiState = uiState, isFestive = isFestive, viewModel = viewModel)
+                    }
+                } else {
+                    Column(Modifier.statusBarsPadding()) {
+                        if (isFestive) FestiveGarlandStrip()
                     }
                 }
-            }
-
-            val availUpd = uiState.availableUpdate
-            val updState = uiState.updateInstallState
-            if (availUpd != null && !uiState.showUpdateDialog &&
-                (updState.phase == UpdateDownloadPhase.READY || updState.phase == UpdateDownloadPhase.DOWNLOADING)
+            },
+            bottomBar = {
+                MySchoolBottomBar(
+                    activeTab = uiState.activeTab,
+                    hasUpdate = uiState.availableUpdate != null,
+                    isFestive = isFestive,
+                    onSelect = viewModel::selectTab,
+                )
+            },
+            containerColor = if (isFestive) Color.Transparent else MaterialTheme.colorScheme.background,
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize(),
             ) {
-                val isReady = updState.phase == UpdateDownloadPhase.READY
-                val pct = if (updState.totalBytes > 0L) {
-                    ((updState.downloadedBytes * 100L) / updState.totalBytes).toInt().coerceIn(0, 100)
-                } else -1
-                Surface(
-                    color = Palette.MarkFive.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            if (isReady) viewModel.installReadyUpdate() else viewModel.openUpdateDialog()
-                        },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                if (!uiState.syncError.isNullOrBlank()) {
+                    val syncTime = DateUtils.formatSyncTime(uiState.snapshot.syncedAtMs)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { viewModel.refreshData(isBackground = true) },
                     ) {
-                        Text(
-                            text = if (isReady) {
-                                "Обновление v${availUpd.versionName} готово"
-                            } else if (pct >= 0) {
-                                "Скачивается обновление v${availUpd.versionName} • $pct%"
-                            } else {
-                                "Скачивается обновление v${availUpd.versionName}…"
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Palette.MarkFive,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = if (isReady) "Установить" else "Открыть",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Palette.MarkFive,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (syncTime.isNotBlank()) "Офлайн-режим • кэш от $syncTime" else "Офлайн-режим",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "Повторить",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Palette.AccentBlueSoft,
+                            )
+                        }
                     }
                 }
-            }
 
-            AnimatedContent(
-                targetState = uiState.activeTab,
-                transitionSpec = {
-                    (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.985f)) togetherWith
-                        fadeOut(tween(140))
-                },
-                label = "main_tab",
-                modifier = Modifier.weight(1f),
-            ) { tab ->
-                when (tab) {
-                    MainTab.SCHEDULE -> ScheduleScreen(uiState, viewModel)
-                    MainTab.MARKS -> MarksScreen(uiState, viewModel)
-                    MainTab.HOMEWORKS -> HomeworksScreen(uiState, viewModel)
-                    MainTab.SCHOOL -> SchoolScreen(uiState, viewModel)
-                    MainTab.PROFILE -> ProfileScreen(uiState, viewModel)
+                val availUpd = uiState.availableUpdate
+                val updState = uiState.updateInstallState
+                if (availUpd != null && !uiState.showUpdateDialog &&
+                    (updState.phase == UpdateDownloadPhase.READY || updState.phase == UpdateDownloadPhase.DOWNLOADING)
+                ) {
+                    val isReady = updState.phase == UpdateDownloadPhase.READY
+                    val pct = if (updState.totalBytes > 0L) {
+                        ((updState.downloadedBytes * 100L) / updState.totalBytes).toInt().coerceIn(0, 100)
+                    } else -1
+                    Surface(
+                        color = Palette.MarkFive.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                if (isReady) viewModel.installReadyUpdate() else viewModel.openUpdateDialog()
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (isReady) {
+                                    "Обновление v${availUpd.versionName} готово"
+                                } else if (pct >= 0) {
+                                    "Скачивается обновление v${availUpd.versionName} • $pct%"
+                                } else {
+                                    "Скачивается обновление v${availUpd.versionName}…"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Palette.MarkFive,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (isReady) "Установить" else "Открыть",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Palette.MarkFive,
+                            )
+                        }
+                    }
+                }
+
+                if (isFestive && uiState.activeTab == MainTab.SCHEDULE && !uiState.dismissedNewYearBanner) {
+                    val (title, subtitle) = FestiveSeason.greetingCopy()
+                    FestiveGreetingCard(
+                        title = title,
+                        subtitle = subtitle,
+                        onFireworks = { viewModel.triggerFireworks() },
+                        onDismiss = { viewModel.dismissNewYearBanner() },
+                    )
+                }
+
+                AnimatedContent(
+                    targetState = uiState.activeTab,
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.985f)) togetherWith
+                            fadeOut(tween(140))
+                    },
+                    label = "main_tab",
+                    modifier = Modifier.weight(1f),
+                ) { tab ->
+                    when (tab) {
+                        MainTab.SCHEDULE -> ScheduleScreen(uiState, viewModel)
+                        MainTab.MARKS -> MarksScreen(uiState, viewModel)
+                        MainTab.HOMEWORKS -> HomeworksScreen(uiState, viewModel)
+                        MainTab.SCHOOL -> SchoolScreen(uiState, viewModel)
+                        MainTab.PROFILE -> ProfileScreen(uiState, viewModel)
+                    }
                 }
             }
         }
+
+        FireworksOverlay(
+            triggerKey = uiState.fireworksTrigger,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
 @Composable
 private fun StudentCompactTopBar(
     uiState: MainUiState,
+    isFestive: Boolean,
     viewModel: MainViewModel,
 ) {
     val child = uiState.activeChild ?: return
@@ -237,7 +281,6 @@ private fun StudentCompactTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -253,7 +296,11 @@ private fun StudentCompactTopBar(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(Palette.AvatarBlue),
+                    .background(Palette.AvatarBlue)
+                    .then(
+                        if (isFestive) Modifier.border(1.5.dp, Palette.Gold.copy(alpha = 0.65f), CircleShape)
+                        else Modifier
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (avatarModel != null) {
@@ -311,6 +358,7 @@ private fun tabIcons(tab: MainTab): Pair<ImageVector, ImageVector> = when (tab) 
 private fun MySchoolBottomBar(
     activeTab: MainTab,
     hasUpdate: Boolean,
+    isFestive: Boolean,
     onSelect: (MainTab) -> Unit,
 ) {
     Surface(
@@ -329,7 +377,11 @@ private fun MySchoolBottomBar(
             MainTab.entries.forEach { tab ->
                 val selected = tab == activeTab
                 val (filledIcon, outlinedIcon) = tabIcons(tab)
-                val tint = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                val tint = when {
+                    selected && isFestive -> Color(0xFFF5B731)
+                    selected -> MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
 
                 Column(
                     modifier = Modifier
@@ -341,12 +393,20 @@ private fun MySchoolBottomBar(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Box {
-                        Icon(
-                            imageVector = if (selected) filledIcon else outlinedIcon,
-                            contentDescription = tab.label,
-                            tint = tint,
-                            modifier = Modifier.size(24.dp),
-                        )
+                        if (isFestive) {
+                            FestiveTabIcon(
+                                tab = tab,
+                                selected = selected,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (selected) filledIcon else outlinedIcon,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                         if (hasUpdate && tab == MainTab.PROFILE) {
                             Box(
                                 modifier = Modifier

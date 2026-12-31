@@ -12,8 +12,8 @@ android {
         applicationId = "ru.mikkikss.myschool"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.7.3"
+        versionCode = 23
+        versionName = "2.8.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -82,7 +82,7 @@ android {
 }
 
 base {
-    archivesName.set("MySchool-2.7.3")
+    archivesName.set("MySchool-2.8.0")
 }
 
 dependencies {

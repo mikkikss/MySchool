@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,7 @@ import ru.mikkikss.myschool.data.AuthSession
 import ru.mikkikss.myschool.data.CustomDaySchedule
 import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.data.DiaryRepository
+import ru.mikkikss.myschool.data.FestiveSeason
 import ru.mikkikss.myschool.data.HomeworkItem
 import ru.mikkikss.myschool.data.LessonDetails
 import ru.mikkikss.myschool.data.LocalOcrProfile
@@ -121,6 +123,8 @@ data class MainUiState(
     val updateCheckMessage: String? = null,
     val updateInstallState: UpdateInstallState = UpdateInstallState(),
     val showUpdateDialog: Boolean = false,
+    val dismissedNewYearBanner: Boolean = false,
+    val fireworksTrigger: Int = 0,
 ) {
     val activeChild: StudentProfile?
         get() {
@@ -158,6 +162,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             classmateNames = store.loadClassmateNames(),
             customSchedules = store.loadCustomSchedules(),
             customAvatars = store.loadCustomAvatars(),
+            dismissedNewYearBanner = store.getDismissedNewYearYear() == DateUtils.today().year,
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -173,6 +178,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.settings.autoCheckUpdates) {
             checkForUpdates(manual = false)
         }
+        val today = DateUtils.today()
+        if (FestiveSeason.isFestiveActive(_uiState.value.settings.festiveThemeMode, today) &&
+            today.monthValue == 1 &&
+            store.getCelebratedNewYear() != today.year
+        ) {
+            store.saveCelebratedNewYear(today.year)
+            viewModelScope.launch {
+                delay(600L)
+                triggerFireworks()
+            }
+        }
+    }
+
+    fun dismissNewYearBanner() {
+        store.saveDismissedNewYearYear(DateUtils.today().year)
+        _uiState.update { it.copy(dismissedNewYearBanner = true) }
+    }
+
+    fun triggerFireworks() {
+        _uiState.update { it.copy(fireworksTrigger = it.fireworksTrigger + 1) }
     }
 
     fun onAppResumed() {

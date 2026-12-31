@@ -7,6 +7,7 @@ import com.google.gson.reflect.TypeToken
 import java.io.File
 
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
+enum class FestiveThemeMode { AUTO, ON, OFF }
 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
@@ -28,6 +29,8 @@ data class AppSettings(
     val localOcrProfileId: String = LocalOcrProfile.BALANCED.id,
     val autoCheckUpdates: Boolean = true,
     val autoDownloadUpdates: Boolean = true,
+    val festiveThemeMode: FestiveThemeMode = FestiveThemeMode.AUTO,
+    val festiveSnowEnabled: Boolean = true,
 )
 
 data class AuthSession(
@@ -119,6 +122,9 @@ class LocalStore(context: Context) {
         val modeName = settingsPrefs.getString("theme_mode", ThemeMode.DARK.name)
         val themeMode = runCatching { ThemeMode.valueOf(modeName ?: ThemeMode.DARK.name) }
             .getOrDefault(ThemeMode.DARK)
+        val festiveName = settingsPrefs.getString("festive_theme_mode", FestiveThemeMode.AUTO.name)
+        val festiveMode = runCatching { FestiveThemeMode.valueOf(festiveName ?: FestiveThemeMode.AUTO.name) }
+            .getOrDefault(FestiveThemeMode.AUTO)
         return AppSettings(
             themeMode = themeMode,
             amoledBlack = settingsPrefs.getBoolean("amoled_black", false),
@@ -139,6 +145,8 @@ class LocalStore(context: Context) {
             localOcrProfileId = settingsPrefs.getString("local_ocr_profile", LocalOcrProfile.BALANCED.id) ?: LocalOcrProfile.BALANCED.id,
             autoCheckUpdates = settingsPrefs.getBoolean("auto_check_updates", true),
             autoDownloadUpdates = settingsPrefs.getBoolean("auto_download_updates", true),
+            festiveThemeMode = festiveMode,
+            festiveSnowEnabled = settingsPrefs.getBoolean("festive_snow_enabled", true),
         )
     }
 
@@ -163,6 +171,8 @@ class LocalStore(context: Context) {
             putString("local_ocr_profile", s.localOcrProfileId)
             putBoolean("auto_check_updates", s.autoCheckUpdates)
             putBoolean("auto_download_updates", s.autoDownloadUpdates)
+            putString("festive_theme_mode", s.festiveThemeMode.name)
+            putBoolean("festive_snow_enabled", s.festiveSnowEnabled)
         }
     }
 
@@ -297,5 +307,21 @@ class LocalStore(context: Context) {
 
     fun saveLastUpdateCheckMs(ms: Long) {
         settingsPrefs.edit { putLong("last_update_check_ms", ms) }
+    }
+
+    // --- Festive New Year state ---
+
+    fun getDismissedNewYearYear(): Int =
+        settingsPrefs.getInt("dismissed_new_year_banner", 0)
+
+    fun saveDismissedNewYearYear(year: Int) {
+        settingsPrefs.edit { putInt("dismissed_new_year_banner", year) }
+    }
+
+    fun getCelebratedNewYear(): Int =
+        settingsPrefs.getInt("celebrated_new_year_fireworks", 0)
+
+    fun saveCelebratedNewYear(year: Int) {
+        settingsPrefs.edit { putInt("celebrated_new_year_fireworks", year) }
     }
 }

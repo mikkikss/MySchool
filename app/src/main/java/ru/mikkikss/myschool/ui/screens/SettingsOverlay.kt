@@ -98,6 +98,8 @@ import ru.mikkikss.myschool.BuildConfig
 import ru.mikkikss.myschool.R
 import ru.mikkikss.myschool.data.AiModelInfo
 import ru.mikkikss.myschool.data.AiModelTestResult
+import ru.mikkikss.myschool.data.FestiveSeason
+import ru.mikkikss.myschool.data.FestiveThemeMode
 import ru.mikkikss.myschool.data.LocalOcrProfile
 import ru.mikkikss.myschool.data.LocalOcrProgress
 import ru.mikkikss.myschool.data.LocalScheduleOcrEngine
@@ -404,6 +406,69 @@ fun SettingsOverlay(
                                                 onClick = { viewModel.updateSettings { it.copy(themeMode = m) } },
                                                 label = { Text(label) },
                                             )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // New Year Festive Theme Card
+                            val isFestiveNow = FestiveSeason.isFestiveActive(settings.festiveThemeMode)
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                border = if (isFestiveNow) BorderStroke(1.dp, Palette.Gold.copy(alpha = 0.35f)) else null,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("Новогоднее оформление", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "Гирлянда, снежинки, праздничные иконки и поздравление. Авто: с 15 декабря по 15 января.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(
+                                            FestiveThemeMode.AUTO to "Авто",
+                                            FestiveThemeMode.ON to "Вкл",
+                                            FestiveThemeMode.OFF to "Выкл",
+                                        ).forEach { (m, label) ->
+                                            FilterChip(
+                                                selected = settings.festiveThemeMode == m,
+                                                onClick = { viewModel.updateSettings { it.copy(festiveThemeMode = m) } },
+                                                label = { Text(label) },
+                                            )
+                                        }
+                                    }
+                                    AnimatedVisibility(visible = isFestiveNow) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text("Снегопад на фоне", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                                Switch(
+                                                    checked = settings.festiveSnowEnabled,
+                                                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(festiveSnowEnabled = v) } },
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    onDismiss()
+                                                    viewModel.triggerFireworks()
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.AutoAwesome,
+                                                    contentDescription = null,
+                                                    tint = Palette.Gold,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Запустить салют", color = Palette.Gold, fontWeight = FontWeight.SemiBold)
+                                            }
                                         }
                                     }
                                 }

@@ -78,9 +78,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import ru.mikkikss.myschool.R
+import ru.mikkikss.myschool.data.FestiveSeason
 import ru.mikkikss.myschool.data.Region
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
+import ru.mikkikss.myschool.ui.components.FestiveGarlandStrip
+import ru.mikkikss.myschool.ui.components.WinterAtmosphereLayer
 import ru.mikkikss.myschool.ui.theme.Palette
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,14 +99,26 @@ fun LoginScreen(
     var showRegionPicker by remember { mutableStateOf(false) }
     var showTokenDialog by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    val isFestive = FestiveSeason.isFestiveActive(uiState.settings.festiveThemeMode)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isFestive) {
+            WinterAtmosphereLayer(
+                snowEnabled = uiState.settings.festiveSnowEnabled,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (isFestive) {
+                FestiveGarlandStrip()
+            }
         // Minimalist Brand Hero
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -398,6 +413,7 @@ fun LoginScreen(
                     }
                 }
             }
+        }
         }
     }
 

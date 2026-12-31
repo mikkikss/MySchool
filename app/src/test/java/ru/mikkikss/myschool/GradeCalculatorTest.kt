@@ -629,4 +629,28 @@ class GradeCalculatorTest {
         val otherWeekSelected = java.time.LocalDate.of(2026, 12, 24)
         assertEquals(java.time.LocalDate.of(2026, 12, 31), ru.mikkikss.myschool.data.ScheduleNavigationHelper.headerMonthDate(visibleMon, otherWeekSelected))
     }
+
+    @Test
+    fun festiveSeasonLogicWorksForAllModesAndDates() {
+        val dec14 = java.time.LocalDate.of(2026, 12, 14)
+        val dec15 = java.time.LocalDate.of(2026, 12, 15)
+        val dec28 = java.time.LocalDate.of(2026, 12, 28)
+        val jan1 = java.time.LocalDate.of(2027, 1, 1)
+        val jan15 = java.time.LocalDate.of(2027, 1, 15)
+        val jan16 = java.time.LocalDate.of(2027, 1, 16)
+
+        assertFalse(ru.mikkikss.myschool.data.FestiveSeason.isWinterHolidayWindow(dec14))
+        assertTrue(ru.mikkikss.myschool.data.FestiveSeason.isWinterHolidayWindow(dec15))
+        assertTrue(ru.mikkikss.myschool.data.FestiveSeason.isWinterHolidayWindow(jan1))
+        assertTrue(ru.mikkikss.myschool.data.FestiveSeason.isWinterHolidayWindow(jan15))
+        assertFalse(ru.mikkikss.myschool.data.FestiveSeason.isWinterHolidayWindow(jan16))
+
+        assertTrue(ru.mikkikss.myschool.data.FestiveSeason.isFestiveActive(ru.mikkikss.myschool.data.FestiveThemeMode.AUTO, jan1))
+        assertFalse(ru.mikkikss.myschool.data.FestiveSeason.isFestiveActive(ru.mikkikss.myschool.data.FestiveThemeMode.AUTO, jan16))
+        assertTrue(ru.mikkikss.myschool.data.FestiveSeason.isFestiveActive(ru.mikkikss.myschool.data.FestiveThemeMode.ON, jan16))
+        assertFalse(ru.mikkikss.myschool.data.FestiveSeason.isFestiveActive(ru.mikkikss.myschool.data.FestiveThemeMode.OFF, jan1))
+
+        assertEquals("С Новым 2027 годом!", ru.mikkikss.myschool.data.FestiveSeason.greetingCopy(jan1).first)
+        assertEquals("Скоро Новый 2027 год", ru.mikkikss.myschool.data.FestiveSeason.greetingCopy(dec28).first)
+    }
 }
