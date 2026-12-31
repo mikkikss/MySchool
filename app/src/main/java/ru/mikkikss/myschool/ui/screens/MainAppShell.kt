@@ -59,6 +59,7 @@ import ru.mikkikss.myschool.data.DateUtils
 import ru.mikkikss.myschool.ui.MainTab
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
+import ru.mikkikss.myschool.ui.UpdateDownloadPhase
 import ru.mikkikss.myschool.ui.theme.Palette
 
 @Composable
@@ -151,6 +152,54 @@ fun MainAppShell(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Palette.AccentBlueSoft,
+                        )
+                    }
+                }
+            }
+
+            val availUpd = uiState.availableUpdate
+            val updState = uiState.updateInstallState
+            if (availUpd != null && !uiState.showUpdateDialog &&
+                (updState.phase == UpdateDownloadPhase.READY || updState.phase == UpdateDownloadPhase.DOWNLOADING)
+            ) {
+                val isReady = updState.phase == UpdateDownloadPhase.READY
+                val pct = if (updState.totalBytes > 0L) {
+                    ((updState.downloadedBytes * 100L) / updState.totalBytes).toInt().coerceIn(0, 100)
+                } else -1
+                Surface(
+                    color = Palette.MarkFive.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (isReady) viewModel.installReadyUpdate() else viewModel.openUpdateDialog()
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (isReady) {
+                                "Обновление v${availUpd.versionName} готово"
+                            } else if (pct >= 0) {
+                                "Скачивается обновление v${availUpd.versionName} • $pct%"
+                            } else {
+                                "Скачивается обновление v${availUpd.versionName}…"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Palette.MarkFive,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = if (isReady) "Установить" else "Открыть",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Palette.MarkFive,
                         )
                     }
                 }

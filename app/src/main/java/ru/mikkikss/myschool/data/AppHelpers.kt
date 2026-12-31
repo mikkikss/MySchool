@@ -20,6 +20,7 @@ data class AppUpdateInfo(
     val htmlUrl: String,
     val apkDownloadUrl: String?,
     val publishedAt: String,
+    val apkSizeBytes: Long = 0L,
 )
 
 object AppUpdateChecker {
@@ -76,6 +77,7 @@ object AppUpdateChecker {
             ?: "https://github.com/mikkikss/MySchool/releases/latest"
 
         var apkUrl: String? = null
+        var apkSize = 0L
         val assets = obj.get("assets")?.takeIf { it.isJsonArray }?.asJsonArray
         if (assets != null) {
             for (el in assets) {
@@ -85,6 +87,7 @@ object AppUpdateChecker {
                 val dl = asset.get("browser_download_url")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
                 if (name.endsWith(".apk", ignoreCase = true) && !dl.isNullOrBlank() && dl.startsWith("https://")) {
                     apkUrl = dl
+                    apkSize = asset.get("size")?.takeIf { it.isJsonPrimitive }?.asLong ?: 0L
                     break
                 }
             }
@@ -102,7 +105,32 @@ object AppUpdateChecker {
             htmlUrl = htmlUrl,
             apkDownloadUrl = apkUrl,
             publishedAt = published,
+            apkSizeBytes = apkSize,
         )
+    }
+
+    /**
+     * Converts Markdown release notes into clean, readable plain text for the in-app update dialog.
+     */
+    fun cleanReleaseNotes(raw: String): String {
+        if (raw.isBlank()) return ""
+        return raw.lines()
+            .map { line ->
+                val trimmed = line.trim()
+                when {
+                    trimmed.startsWith("### ") -> trimmed.removePrefix("### ").trim()
+                    trimmed.startsWith("## ") -> trimmed.removePrefix("## ").trim()
+                    trimmed.startsWith("# ") -> trimmed.removePrefix("# ").trim()
+                    trimmed.startsWith("- ") -> "• " + trimmed.removePrefix("- ").trim()
+                    trimmed.startsWith("* ") -> "• " + trimmed.removePrefix("* ").trim()
+                    else -> trimmed
+                }
+                    .replace("**", "")
+                    .replace("`", "")
+            }
+            .joinToString("\n")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
     }
 
     suspend fun checkLatestRelease(currentVersion: String): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {

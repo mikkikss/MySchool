@@ -515,14 +515,36 @@ class GradeCalculatorTest {
               "prerelease": false,
               "published_at": "2027-01-05T12:00:00Z",
               "assets": [
-                { "name": "MySchool-2.8.0-release.apk", "browser_download_url": "https://github.com/mikkikss/MySchool/releases/download/v2.8.0/MySchool-2.8.0-release.apk" }
+                { "name": "MySchool-2.8.0-release.apk", "size": 22085632, "browser_download_url": "https://github.com/mikkikss/MySchool/releases/download/v2.8.0/MySchool-2.8.0-release.apk" }
               ]
             }
         """.trimIndent()
         val info = ru.mikkikss.myschool.data.AppUpdateChecker.parseReleaseJson(releaseJson, "2.7.0")!!
         assertEquals("2.8.0", info.versionName)
         assertEquals("2027-01-05", info.publishedAt)
+        assertEquals(22085632L, info.apkSizeBytes)
         assertTrue(info.apkDownloadUrl!!.endsWith(".apk"))
+
+        val cleanedNotes = ru.mikkikss.myschool.data.AppUpdateChecker.cleanReleaseNotes(
+            "## Что нового\n- **Фикс** бага `foo`\n\n\n\n### Ещё\n* Пункт"
+        )
+        assertEquals("Что нового\n• Фикс бага foo\n\nЕщё\n• Пункт", cleanedNotes)
+
+        val tmpDir = java.nio.file.Files.createTempDirectory("apk_test").toFile()
+        try {
+            val tiny = java.io.File(tmpDir, "tiny.apk").apply { writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04)) }
+            assertFalse(ru.mikkikss.myschool.data.AppUpdateInstaller.isValidApkFile(tiny))
+
+            val badMagic = java.io.File(tmpDir, "bad.apk").apply { writeBytes(ByteArray(1_100_000) { 0x41 }) }
+            assertFalse(ru.mikkikss.myschool.data.AppUpdateInstaller.isValidApkFile(badMagic))
+
+            val validBytes = ByteArray(1_100_000) { 0x00 }.apply { this[0] = 0x50; this[1] = 0x4B }
+            val valid = java.io.File(tmpDir, "good.apk").apply { writeBytes(validBytes) }
+            assertTrue(ru.mikkikss.myschool.data.AppUpdateInstaller.isValidApkFile(valid, expectedBytes = 1_100_000L))
+            assertFalse(ru.mikkikss.myschool.data.AppUpdateInstaller.isValidApkFile(valid, expectedBytes = 1_200_000L))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
 
         assertNull(ru.mikkikss.myschool.data.AppUpdateChecker.parseReleaseJson(releaseJson, "2.8.0"))
         val preJson = releaseJson.replace("\"prerelease\": false", "\"prerelease\": true")

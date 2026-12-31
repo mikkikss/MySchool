@@ -9,7 +9,9 @@ import android.net.Uri
 import android.webkit.CookieManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +30,7 @@ import ru.mikkikss.myschool.data.AppSettings
 import ru.mikkikss.myschool.data.AppSnapshot
 import ru.mikkikss.myschool.data.AppUpdateChecker
 import ru.mikkikss.myschool.data.AppUpdateInfo
+import ru.mikkikss.myschool.data.AppUpdateInstaller
 import ru.mikkikss.myschool.data.AuthExpiredException
 import ru.mikkikss.myschool.data.AuthSession
 import ru.mikkikss.myschool.data.CustomDaySchedule
@@ -78,6 +81,16 @@ data class ResolvedPerson(
     val shortId: String,
 )
 
+enum class UpdateDownloadPhase { IDLE, DOWNLOADING, READY, NEEDS_PERMISSION, ERROR }
+
+data class UpdateInstallState(
+    val phase: UpdateDownloadPhase = UpdateDownloadPhase.IDLE,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val apkPath: String? = null,
+    val errorMessage: String? = null,
+)
+
 data class MainUiState(
     val session: AuthSession? = null,
     val snapshot: AppSnapshot? = null,
@@ -106,6 +119,8 @@ data class MainUiState(
     val availableUpdate: AppUpdateInfo? = null,
     val checkingUpdate: Boolean = false,
     val updateCheckMessage: String? = null,
+    val updateInstallState: UpdateInstallState = UpdateInstallState(),
+    val showUpdateDialog: Boolean = false,
 ) {
     val activeChild: StudentProfile?
         get() {
@@ -132,6 +147,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val repo = DiaryRepository(store)
     private val enrichedControlDates = ConcurrentHashMap.newKeySet<String>()
     private val loadingWeeks = ConcurrentHashMap.newKeySet<String>()
+    private var updateDownloadJob: Job? = null
+    private var pendingInstallAfterPermission: Boolean = false
+    private var dismissedUpdateVersion: String? = null
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -149,7 +167,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (existing != null) {
             restoreAndSync(existing)
         }
-        checkForUpdates(manual = false)
+        viewModelScope.launch(Dispatchers.IO) {
+            AppUpdateInstaller.cleanupOldApks(getApplication(), BuildConfig.VERSION_NAME)
+        }
+        if (_uiState.value.settings.autoCheckUpdates) {
+            checkForUpdates(manual = false)
+        }
+    }
+
+    fun onAppResumed() {
+        val app = getApplication<Application>()
+        if (pendingInstallAfterPermission && AppUpdateInstaller.canInstallPackages(app)) {
+            pendingInstallAfterPermission = false
+            installReadyUpdate()
+            return
+        }
+        val settings = _uiState.value.settings
+        if (settings.autoCheckUpdates) {
+            val elapsedMs = System.currentTimeMillis() - store.getLastUpdateCheckMs()
+            if (elapsedMs >= 30 * 60_000L) {
+                checkForUpdates(manual = false)
+            }
+        }
     }
 
     private fun restoreAndSync(session: AuthSession) {
@@ -803,7 +842,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.quarterRankingCache.clear()
     }
 
-    // --- GitHub Update Checker ---
+    // --- GitHub Update Checker & In-App Installer ---
 
     fun checkForUpdates(manual: Boolean = false) {
         if (_uiState.value.checkingUpdate) return
@@ -815,16 +854,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = AppUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
             res.onSuccess { info ->
-                _uiState.update {
-                    it.copy(
+                store.saveLastUpdateCheckMs(System.currentTimeMillis())
+                if (info == null) {
+                    _uiState.update {
+                        it.copy(
+                            checkingUpdate = false,
+                            availableUpdate = if (manual) null else it.availableUpdate,
+                            updateInstallState = if (manual) UpdateInstallState() else it.updateInstallState,
+                            updateCheckMessage = if (manual) {
+                                "Установлена последняя версия (${BuildConfig.VERSION_NAME})"
+                            } else null,
+                        )
+                    }
+                    return@onSuccess
+                }
+
+                val app = getApplication<Application>()
+                val cachedApk = AppUpdateInstaller.targetApkFile(app, info.versionName)
+                val alreadyDownloaded = AppUpdateInstaller.isValidApkFile(cachedApk, info.apkSizeBytes)
+                val wasDismissed = !manual && dismissedUpdateVersion == info.versionName
+                if (manual) dismissedUpdateVersion = null
+
+                _uiState.update { st ->
+                    val nextInstall = when {
+                        alreadyDownloaded -> UpdateInstallState(
+                            phase = UpdateDownloadPhase.READY,
+                            downloadedBytes = cachedApk.length(),
+                            totalBytes = cachedApk.length(),
+                            apkPath = cachedApk.absolutePath,
+                        )
+                        st.availableUpdate?.versionName == info.versionName -> st.updateInstallState
+                        else -> UpdateInstallState()
+                    }
+                    val shouldOpenDialog = manual || (!wasDismissed && (alreadyDownloaded || !st.settings.autoDownloadUpdates || info.apkDownloadUrl.isNullOrBlank()))
+                    st.copy(
                         checkingUpdate = false,
-                        availableUpdate = info ?: if (manual) null else it.availableUpdate,
-                        updateCheckMessage = when {
-                            info != null -> "Доступна версия ${info.versionName}"
-                            manual -> "Установлена последняя версия (${BuildConfig.VERSION_NAME})"
-                            else -> null
-                        },
+                        availableUpdate = info,
+                        updateInstallState = nextInstall,
+                        updateCheckMessage = "Доступна версия ${info.versionName}",
+                        showUpdateDialog = shouldOpenDialog || st.showUpdateDialog,
                     )
+                }
+
+                if (!manual && !alreadyDownloaded && !wasDismissed &&
+                    _uiState.value.settings.autoDownloadUpdates &&
+                    !info.apkDownloadUrl.isNullOrBlank() &&
+                    _uiState.value.updateInstallState.phase == UpdateDownloadPhase.IDLE
+                ) {
+                    startUpdateDownload(triggerInstallOnFinish = false)
                 }
             }.onFailure {
                 _uiState.update {
@@ -834,6 +911,143 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (_uiState.value.availableUpdate != null) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        dismissedUpdateVersion = _uiState.value.availableUpdate?.versionName
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun startUpdateDownload(triggerInstallOnFinish: Boolean = false) {
+        val info = _uiState.value.availableUpdate ?: return
+        if (info.apkDownloadUrl.isNullOrBlank()) {
+            _uiState.update {
+                it.copy(
+                    updateInstallState = UpdateInstallState(
+                        phase = UpdateDownloadPhase.ERROR,
+                        errorMessage = "В релизе не найден APK-файл",
+                    ),
+                    showUpdateDialog = true,
+                )
+            }
+            return
+        }
+        updateDownloadJob?.cancel()
+        _uiState.update {
+            it.copy(
+                updateInstallState = UpdateInstallState(
+                    phase = UpdateDownloadPhase.DOWNLOADING,
+                    downloadedBytes = 0L,
+                    totalBytes = info.apkSizeBytes,
+                ),
+            )
+        }
+        updateDownloadJob = viewModelScope.launch {
+            try {
+                val res = AppUpdateInstaller.downloadApk(
+                    context = getApplication(),
+                    info = info,
+                    onProgress = { dl, total ->
+                        _uiState.update { st ->
+                            if (st.updateInstallState.phase == UpdateDownloadPhase.DOWNLOADING) {
+                                st.copy(
+                                    updateInstallState = st.updateInstallState.copy(
+                                        downloadedBytes = dl,
+                                        totalBytes = total,
+                                    )
+                                )
+                            } else st
+                        }
+                    },
+                )
+                res.onSuccess { file ->
+                    _uiState.update { st ->
+                        val openDialog = !triggerInstallOnFinish && dismissedUpdateVersion != info.versionName
+                        st.copy(
+                            updateInstallState = UpdateInstallState(
+                                phase = UpdateDownloadPhase.READY,
+                                downloadedBytes = file.length(),
+                                totalBytes = file.length(),
+                                apkPath = file.absolutePath,
+                            ),
+                            showUpdateDialog = openDialog || st.showUpdateDialog,
+                        )
+                    }
+                    if (triggerInstallOnFinish) {
+                        installReadyUpdate()
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            updateInstallState = UpdateInstallState(
+                                phase = UpdateDownloadPhase.ERROR,
+                                errorMessage = err.localizedMessage ?: "Не удалось скачать обновление",
+                            ),
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(updateInstallState = UpdateInstallState()) }
+                throw ce
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _uiState.update { it.copy(updateInstallState = UpdateInstallState()) }
+    }
+
+    fun installReadyUpdate() {
+        val info = _uiState.value.availableUpdate ?: return
+        val app = getApplication<Application>()
+        val path = _uiState.value.updateInstallState.apkPath
+        val file = path?.let { File(it) }?.takeIf { AppUpdateInstaller.isValidApkFile(it, info.apkSizeBytes) }
+            ?: AppUpdateInstaller.targetApkFile(app, info.versionName).takeIf { AppUpdateInstaller.isValidApkFile(it, info.apkSizeBytes) }
+        if (file == null) {
+            startUpdateDownload(triggerInstallOnFinish = true)
+            return
+        }
+        if (!AppUpdateInstaller.canInstallPackages(app)) {
+            pendingInstallAfterPermission = true
+            _uiState.update {
+                it.copy(
+                    updateInstallState = it.updateInstallState.copy(
+                        phase = UpdateDownloadPhase.NEEDS_PERMISSION,
+                        apkPath = file.absolutePath,
+                    ),
+                    showUpdateDialog = true,
+                )
+            }
+            return
+        }
+        pendingInstallAfterPermission = false
+        AppUpdateInstaller.launchInstall(app, file).onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    updateInstallState = it.updateInstallState.copy(
+                        phase = UpdateDownloadPhase.ERROR,
+                        errorMessage = err.localizedMessage ?: "Не удалось открыть установщик Android",
+                    ),
+                )
+            }
+        }
+    }
+
+    fun openInstallPermissionSettings() {
+        pendingInstallAfterPermission = true
+        runCatching {
+            getApplication<Application>().startActivity(
+                AppUpdateInstaller.buildInstallSettingsIntent(getApplication())
+            )
         }
     }
 

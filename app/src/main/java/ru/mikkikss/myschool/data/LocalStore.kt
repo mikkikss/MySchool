@@ -26,6 +26,8 @@ data class AppSettings(
     val marksDateSortByPlaced: Boolean = true,
     val preferLocalPhotoOcr: Boolean = true,
     val localOcrProfileId: String = LocalOcrProfile.BALANCED.id,
+    val autoCheckUpdates: Boolean = true,
+    val autoDownloadUpdates: Boolean = true,
 )
 
 data class AuthSession(
@@ -135,6 +137,8 @@ class LocalStore(context: Context) {
             marksDateSortByPlaced = settingsPrefs.getBoolean("marks_date_sort_by_placed", true),
             preferLocalPhotoOcr = settingsPrefs.getBoolean("prefer_local_photo_ocr", true),
             localOcrProfileId = settingsPrefs.getString("local_ocr_profile", LocalOcrProfile.BALANCED.id) ?: LocalOcrProfile.BALANCED.id,
+            autoCheckUpdates = settingsPrefs.getBoolean("auto_check_updates", true),
+            autoDownloadUpdates = settingsPrefs.getBoolean("auto_download_updates", true),
         )
     }
 
@@ -157,6 +161,8 @@ class LocalStore(context: Context) {
             putBoolean("marks_date_sort_by_placed", s.marksDateSortByPlaced)
             putBoolean("prefer_local_photo_ocr", s.preferLocalPhotoOcr)
             putString("local_ocr_profile", s.localOcrProfileId)
+            putBoolean("auto_check_updates", s.autoCheckUpdates)
+            putBoolean("auto_download_updates", s.autoDownloadUpdates)
         }
     }
 
@@ -282,5 +288,14 @@ class LocalStore(context: Context) {
 
     fun clearSnapshotFile() {
         runCatching { if (snapshotFile.exists()) snapshotFile.delete() }
+    }
+
+    // --- Update check timestamp ---
+
+    fun getLastUpdateCheckMs(): Long =
+        settingsPrefs.getLong("last_update_check_ms", 0L)
+
+    fun saveLastUpdateCheckMs(ms: Long) {
+        settingsPrefs.edit { putLong("last_update_check_ms", ms) }
     }
 }

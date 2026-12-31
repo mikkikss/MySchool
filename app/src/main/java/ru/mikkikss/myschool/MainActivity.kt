@@ -21,6 +21,7 @@ import ru.mikkikss.myschool.ui.MainTab
 import ru.mikkikss.myschool.ui.MainViewModel
 import ru.mikkikss.myschool.ui.components.AuthWebViewOverlay
 import ru.mikkikss.myschool.ui.components.MaterialWebViewOverlay
+import ru.mikkikss.myschool.ui.components.UpdateDialog
 import ru.mikkikss.myschool.ui.screens.LoginScreen
 import ru.mikkikss.myschool.ui.screens.MainAppShell
 import ru.mikkikss.myschool.ui.screens.SettingsOverlay
@@ -87,9 +88,23 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { viewModel.setSettingsVisible(false) },
                         )
                     }
+
+                    val upd = uiState.availableUpdate
+                    if (uiState.showUpdateDialog && upd != null) {
+                        UpdateDialog(
+                            update = upd,
+                            installState = uiState.updateInstallState,
+                            viewModel = viewModel,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onAppResumed()
     }
 
     override fun onNewIntent(intent: Intent) {

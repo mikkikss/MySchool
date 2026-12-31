@@ -105,6 +105,7 @@ import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.ThemeMode
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
+import ru.mikkikss.myschool.ui.UpdateDownloadPhase
 import ru.mikkikss.myschool.ui.components.MarkTile
 import ru.mikkikss.myschool.ui.theme.Palette
 
@@ -204,14 +205,23 @@ fun SettingsOverlay(
                     when (current) {
                         SettingsPage.ROOT -> {
                             uiState.availableUpdate?.let { upd ->
+                                val updState = uiState.updateInstallState
+                                val updSubtitle = when (updState.phase) {
+                                    UpdateDownloadPhase.DOWNLOADING -> {
+                                        val pct = if (updState.totalBytes > 0L) {
+                                            " (${((updState.downloadedBytes * 100L) / updState.totalBytes).toInt().coerceIn(0, 100)}%)"
+                                        } else ""
+                                        "Скачивается обновление$pct…"
+                                    }
+                                    UpdateDownloadPhase.READY -> "Скачано • нажми, чтобы установить"
+                                    UpdateDownloadPhase.NEEDS_PERMISSION -> "Нужно разрешить установку в настройках"
+                                    else -> "Нажми, чтобы скачать и установить прямо в приложении"
+                                }
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(22.dp))
-                                        .clickable {
-                                            val targetUrl = upd.apkDownloadUrl ?: upd.htmlUrl
-                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, targetUrl.toUri())) }
-                                        },
+                                        .clickable { viewModel.openUpdateDialog() },
                                     shape = RoundedCornerShape(22.dp),
                                     border = BorderStroke(1.2.dp, Palette.MarkFive.copy(alpha = 0.55f)),
                                     colors = CardDefaults.cardColors(containerColor = Palette.MarkFive.copy(alpha = 0.14f)),
@@ -234,7 +244,7 @@ fun SettingsOverlay(
                                                 color = Palette.MarkFive,
                                             )
                                             Text(
-                                                text = "Нажми, чтобы скачать свежий APK с GitHub",
+                                                text = updSubtitle,
                                                 fontSize = 12.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -316,6 +326,22 @@ fun SettingsOverlay(
                                         }
                                     }
                                 }
+                            }
+
+                            // Auto-update toggles
+                            ToggleSettingCard(
+                                title = "Автопроверка обновлений",
+                                subtitle = "Проверять новые релизы при запуске и возврате в приложение",
+                                checked = settings.autoCheckUpdates,
+                                onChecked = { v -> viewModel.updateSettings { it.copy(autoCheckUpdates = v) } },
+                            )
+                            AnimatedVisibility(visible = settings.autoCheckUpdates) {
+                                ToggleSettingCard(
+                                    title = "Автоматически скачивать APK",
+                                    subtitle = "Тихо загружать новую версию в фоне и сразу предлагать установку",
+                                    checked = settings.autoDownloadUpdates,
+                                    onChecked = { v -> viewModel.updateSettings { it.copy(autoDownloadUpdates = v) } },
+                                )
                             }
 
                             // Storage & data management card
@@ -1495,13 +1521,14 @@ fun AboutSectionContent(
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val upd = uiState.availableUpdate
+                val updState = uiState.updateInstallState
                 Button(
                     onClick = {
-                        if (upd != null) {
-                            val url = upd.apkDownloadUrl ?: upd.htmlUrl
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
-                        } else {
-                            viewModel.checkForUpdates(manual = true)
+                        when {
+                            upd == null -> viewModel.checkForUpdates(manual = true)
+                            updState.phase == UpdateDownloadPhase.READY -> viewModel.installReadyUpdate()
+                            updState.phase == UpdateDownloadPhase.DOWNLOADING -> viewModel.openUpdateDialog()
+                            else -> viewModel.openUpdateDialog()
                         }
                     },
                     enabled = !uiState.checkingUpdate,
@@ -1516,13 +1543,27 @@ fun AboutSectionContent(
                         Spacer(Modifier.width(8.dp))
                         Text("Проверяем...", color = Color.White)
                     } else if (upd != null) {
+                        val btnLabel = when (updState.phase) {
+                            UpdateDownloadPhase.READY -> "Установить версию ${upd.versionName}"
+                            UpdateDownloadPhase.DOWNLOADING -> "Скачивание ${upd.versionName}…"
+                            else -> "Обновить до ${upd.versionName}"
+                        }
                         Icon(Icons.Rounded.CloudDownload, null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Скачать версию ${upd.versionName}", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(btnLabel, color = Color.White, fontWeight = FontWeight.Bold)
                     } else {
                         Icon(Icons.Rounded.NewReleases, null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Проверить обновления", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (upd != null) {
+                    TextButton(
+                        onClick = { viewModel.checkForUpdates(manual = true) },
+                        enabled = !uiState.checkingUpdate,
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text("Проверить ещё раз", fontSize = 12.sp)
                     }
                 }
                 uiState.updateCheckMessage?.let { msg ->
