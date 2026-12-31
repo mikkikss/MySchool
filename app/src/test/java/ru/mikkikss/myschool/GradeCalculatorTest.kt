@@ -583,4 +583,28 @@ class GradeCalculatorTest {
         )
         assertTrue(finalsReport.contains("Алгебра: год 5 (1ч:5 2ч:4)"))
     }
+
+    @Test
+    fun scheduleNavigationHelpersComputeWeekAndJumpBehavior() {
+        val dayCenter = 350
+        val weekCenter = 50
+        assertEquals(50, ru.mikkikss.myschool.data.ScheduleNavigationHelper.weekPageForDayPage(350, dayCenter, weekCenter))
+        assertEquals(50, ru.mikkikss.myschool.data.ScheduleNavigationHelper.weekPageForDayPage(356, dayCenter, weekCenter))
+        assertEquals(51, ru.mikkikss.myschool.data.ScheduleNavigationHelper.weekPageForDayPage(357, dayCenter, weekCenter))
+        assertEquals(49, ru.mikkikss.myschool.data.ScheduleNavigationHelper.weekPageForDayPage(349, dayCenter, weekCenter))
+        assertEquals(49, ru.mikkikss.myschool.data.ScheduleNavigationHelper.weekPageForDayPage(343, dayCenter, weekCenter))
+        assertEquals(48, ru.mikkikss.myschool.data.ScheduleNavigationHelper.weekPageForDayPage(342, dayCenter, weekCenter))
+
+        assertFalse(ru.mikkikss.myschool.data.ScheduleNavigationHelper.shouldAnimateJump(350, 350))
+        assertTrue(ru.mikkikss.myschool.data.ScheduleNavigationHelper.shouldAnimateJump(350, 351))
+        assertTrue(ru.mikkikss.myschool.data.ScheduleNavigationHelper.shouldAnimateJump(350, 348))
+        assertFalse(ru.mikkikss.myschool.data.ScheduleNavigationHelper.shouldAnimateJump(350, 357))
+        assertFalse(ru.mikkikss.myschool.data.ScheduleNavigationHelper.shouldAnimateJump(350, 340))
+
+        val visibleMon = java.time.LocalDate.of(2026, 12, 28)
+        val sameWeekDay = java.time.LocalDate.of(2026, 12, 30)
+        assertEquals(sameWeekDay, ru.mikkikss.myschool.data.ScheduleNavigationHelper.headerMonthDate(visibleMon, sameWeekDay))
+        val otherWeekSelected = java.time.LocalDate.of(2026, 12, 24)
+        assertEquals(java.time.LocalDate.of(2026, 12, 31), ru.mikkikss.myschool.data.ScheduleNavigationHelper.headerMonthDate(visibleMon, otherWeekSelected))
+    }
 }

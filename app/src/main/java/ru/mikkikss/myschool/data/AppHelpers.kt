@@ -366,3 +366,14 @@ object FinalsReportFormatter {
     }.trim()
 }
 
+object ScheduleNavigationHelper {
+    fun weekPageForDayPage(dayPage: Int, dayCenter: Int, weekCenter: Int): Int =
+        weekCenter + Math.floorDiv(dayPage - dayCenter, 7)
+
+    fun shouldAnimateJump(currentPage: Int, targetPage: Int, maxAnimatedDistance: Int = 2): Boolean =
+        kotlin.math.abs(targetPage - currentPage) in 1..maxAnimatedDistance
+
+    fun headerMonthDate(visibleWeekMonday: LocalDate, selectedDate: LocalDate): LocalDate =
+        if (DateUtils.mondayOf(selectedDate) == visibleWeekMonday) selectedDate else visibleWeekMonday.plusDays(3)
+}
+

@@ -1,8 +1,6 @@
 package ru.mikkikss.myschool.ui.screens
 
 import android.content.Intent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -90,6 +88,7 @@ import ru.mikkikss.myschool.data.LessonDetails
 import ru.mikkikss.myschool.data.LessonTimeHelper
 import ru.mikkikss.myschool.data.PhotoScheduleParser
 import ru.mikkikss.myschool.data.ScheduleEvent
+import ru.mikkikss.myschool.data.ScheduleNavigationHelper
 import ru.mikkikss.myschool.data.ShareReportFormatter
 import ru.mikkikss.myschool.ui.MainUiState
 import ru.mikkikss.myschool.ui.MainViewModel
@@ -133,11 +132,18 @@ fun ScheduleScreen(
             if (curDay != today) today = curDay
         }
     }
-    val baseMonday = remember(today) { DateUtils.mondayOf(today) }
-    val initialDayPage = remember(today) { DAY_PAGER_CENTER + (today.dayOfWeek.value - 1).coerceIn(0, 6) }
+    val baseMonday = remember { DateUtils.mondayOf(DateUtils.today()) }
+    val initialDayPage = remember { DAY_PAGER_CENTER + (DateUtils.today().dayOfWeek.value - 1).coerceIn(0, 6) }
+    val totalDayPages = (WEEK_PAGER_CENTER * 2 + 1) * 7
+    val todayDayPage = remember(today, baseMonday) {
+        (DAY_PAGER_CENTER + ChronoUnit.DAYS.between(baseMonday, today).toInt()).coerceIn(0, totalDayPages - 1)
+    }
+    val todayWeekPage = remember(todayDayPage) {
+        ScheduleNavigationHelper.weekPageForDayPage(todayDayPage, DAY_PAGER_CENTER, WEEK_PAGER_CENTER)
+    }
 
     val weekPagerState = rememberPagerState(initialPage = WEEK_PAGER_CENTER, pageCount = { WEEK_PAGER_CENTER * 2 + 1 })
-    val dayPagerState = rememberPagerState(initialPage = initialDayPage, pageCount = { (WEEK_PAGER_CENTER * 2 + 1) * 7 })
+    val dayPagerState = rememberPagerState(initialPage = initialDayPage, pageCount = { totalDayPages })
 
     var selectedLessonId by remember { mutableStateOf<Long?>(null) }
     var selectedMark by remember { mutableStateOf<ScheduleMarkSelection?>(null) }
@@ -145,13 +151,127 @@ fun ScheduleScreen(
     var fullScreenPhotoPath by remember { mutableStateOf<String?>(null) }
     var preferDiaryDates by remember { mutableStateOf<Set<String>>(emptySet()) }
 
+    suspend fun jumpToDay(targetPage: Int) {
+        val clamped = targetPage.coerceIn(0, dayPagerState.pageCount - 1)
+        if (clamped == dayPagerState.currentPage) return
+        if (ScheduleNavigationHelper.shouldAnimateJump(dayPagerState.currentPage, clamped, maxAnimatedDistance = 2)) {
+            dayPagerState.animateScrollToPage(clamped)
+        } else {
+            dayPagerState.scrollToPage(clamped)
+        }
+    }
+
+    suspend fun jumpToWeek(targetWeekPage: Int) {
+        val clamped = targetWeekPage.coerceIn(0, weekPagerState.pageCount - 1)
+        if (clamped == weekPagerState.currentPage) return
+        if (ScheduleNavigationHelper.shouldAnimateJump(weekPagerState.currentPage, clamped, maxAnimatedDistance = 1)) {
+            weekPagerState.animateScrollToPage(clamped)
+        } else {
+            weekPagerState.scrollToPage(clamped)
+        }
+    }
+
     val selectedDate = remember(dayPagerState.currentPage, baseMonday) {
         baseMonday.plusDays((dayPagerState.currentPage - DAY_PAGER_CENTER).toLong())
     }
-    val currentWeekMonday = remember(selectedDate) { DateUtils.mondayOf(selectedDate) }
-    val selectedDayOfWeekIdx = remember(dayPagerState.currentPage) {
-        Math.floorMod(dayPagerState.currentPage - DAY_PAGER_CENTER, 7)
+    val selectedDateIso = remember(selectedDate) { DateUtils.formatIso(selectedDate) }
+    val selectedWeekKey = remember(selectedDate) { DateUtils.formatIso(DateUtils.mondayOf(selectedDate)) }
+    val settledDate = remember(dayPagerState.settledPage, baseMonday) {
+        baseMonday.plusDays((dayPagerState.settledPage - DAY_PAGER_CENTER).toLong())
     }
+    val settledDateIso = remember(settledDate) { DateUtils.formatIso(settledDate) }
+    val settledWeekMonday = remember(settledDate) { DateUtils.mondayOf(settledDate) }
+    val settledWeekKey = remember(settledWeekMonday) { DateUtils.formatIso(settledWeekMonday) }
+    val visibleWeekMonday = remember(weekPagerState.currentPage, baseMonday) {
+        baseMonday.plusWeeks((weekPagerState.currentPage - WEEK_PAGER_CENTER).toLong())
+    }
+    val headerMonthDate = remember(visibleWeekMonday, selectedDate) {
+        ScheduleNavigationHelper.headerMonthDate(visibleWeekMonday, selectedDate)
+    }
+
+    // Pre-index events, marks, and homeworks once for O(1) lookups during swipes
+    val eventsByDateMap = remember(uiState.weekEventsMap) {
+        val grouped = HashMap<String, MutableList<ScheduleEvent>>()
+        uiState.weekEventsMap.values.forEach { week ->
+            week.forEach { ev ->
+                if (ev.startAt.length >= 10) {
+                    val dIso = ev.startAt.take(10)
+                    grouped.getOrPut(dIso) { mutableListOf() }.add(ev)
+                }
+            }
+        }
+        grouped.mapValues { (_, list) -> list.sortedBy { it.startAt } }
+    }
+
+    val marksByDateMap = remember(uiState.snapshot) {
+        val map = HashMap<String, MutableList<Triple<Long, String, EventMark>>>()
+        val seen = HashSet<Long>()
+        uiState.snapshot?.marksByDate.orEmpty().forEach { m ->
+            if (m.lessonDate.length >= 10 && seen.add(m.id)) {
+                val dIso = m.lessonDate.take(10)
+                map.getOrPut(dIso) { mutableListOf() }.add(
+                    Triple(
+                        m.subjectId,
+                        m.subjectName,
+                        EventMark(
+                            id = m.id,
+                            value = m.value,
+                            weight = m.weight,
+                            comment = m.comment,
+                            controlFormName = m.controlFormName,
+                            isExam = m.isExam,
+                            isPoint = m.isPoint,
+                            date = m.lessonDate,
+                        ),
+                    )
+                )
+            }
+        }
+        uiState.snapshot?.subjectMarks.orEmpty().forEach { s ->
+            s.periods?.forEach { p ->
+                p.marks.forEach { g ->
+                    if (g.date.length >= 10 && seen.add(g.id)) {
+                        val dIso = g.date.take(10)
+                        map.getOrPut(dIso) { mutableListOf() }.add(
+                            Triple(
+                                s.subjectId,
+                                s.subjectName,
+                                EventMark(
+                                    id = g.id,
+                                    value = g.value,
+                                    weight = g.weight,
+                                    comment = g.comment,
+                                    controlFormName = g.controlFormName,
+                                    isExam = g.isExam,
+                                    isPoint = g.isPoint,
+                                    date = g.date,
+                                ),
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        map
+    }
+
+    val homeworksByDateMap = remember(uiState.snapshot?.homeworks, uiState.homeworkDoneOverrides) {
+        val map = HashMap<String, MutableList<Triple<Long, String, Boolean>>>()
+        uiState.snapshot?.homeworks.orEmpty().forEach { hw ->
+            if (hw.date.length >= 10) {
+                val dIso = hw.date.take(10)
+                map.getOrPut(dIso) { mutableListOf() }.add(
+                    Triple(
+                        hw.subjectId,
+                        hw.subjectName,
+                        uiState.homeworkDoneOverrides[hw.homeworkEntryStudentId] ?: hw.isDone,
+                    )
+                )
+            }
+        }
+        map
+    }
+
     val holidayDates = remember(uiState.snapshot?.holidayDates, uiState.weekEventsMap) {
         buildMap {
             putAll(uiState.snapshot?.holidayDates.orEmpty())
@@ -176,34 +296,30 @@ fun ScheduleScreen(
             .toSet()
     }
 
-    // Sync top week strip smoothly when user swipes or jumps days
-    LaunchedEffect(dayPagerState.currentPage) {
-        val targetWeekPage = WEEK_PAGER_CENTER + Math.floorDiv(dayPagerState.currentPage - DAY_PAGER_CENTER, 7)
-        if (weekPagerState.currentPage != targetWeekPage && targetWeekPage in 0..(WEEK_PAGER_CENTER * 2)) {
-            weekPagerState.animateScrollToPage(targetWeekPage)
-        }
-        viewModel.loadWeek(currentWeekMonday)
-    }
-
-    // Background control-work enrichment for the currently viewed day (catches lesson_type_nsi / course_lesson_type
-    // even on regions where eventcalendar omits them)
-    val selectedDateIso = remember(selectedDate) { DateUtils.formatIso(selectedDate) }
-    val selectedWeekKey = remember(currentWeekMonday) { DateUtils.formatIso(currentWeekMonday) }
-    val selectedWeekEvents = uiState.weekEventsMap[selectedWeekKey]
-    LaunchedEffect(selectedDateIso, selectedWeekEvents?.size, uiState.snapshot?.syncedAtMs) {
-        if (!selectedWeekEvents.isNullOrEmpty()) {
-            viewModel.enrichDayControlWorks(selectedDateIso)
-        }
-    }
-
-    // Sync day pager when user swipes the top week strip directly
+    // One-way sync: swiping the top week strip ONLY prefetches that week's events (never auto-selects a day).
     LaunchedEffect(weekPagerState.settledPage) {
-        val dayWeekPage = WEEK_PAGER_CENTER + Math.floorDiv(dayPagerState.currentPage - DAY_PAGER_CENTER, 7)
-        if (weekPagerState.settledPage != dayWeekPage) {
-            val targetDay = DAY_PAGER_CENTER + (weekPagerState.settledPage - WEEK_PAGER_CENTER) * 7 + selectedDayOfWeekIdx
-            if (targetDay in 0 until dayPagerState.pageCount) {
-                dayPagerState.animateScrollToPage(targetDay)
-            }
+        val visibleMon = baseMonday.plusWeeks((weekPagerState.settledPage - WEEK_PAGER_CENTER).toLong())
+        viewModel.loadWeek(visibleMon)
+    }
+
+    // One-way sync: settling on a day ensures its week is loaded and aligns the top week strip if needed.
+    LaunchedEffect(dayPagerState.settledPage) {
+        val settledWeekPage = ScheduleNavigationHelper.weekPageForDayPage(
+            dayPagerState.settledPage,
+            DAY_PAGER_CENTER,
+            WEEK_PAGER_CENTER,
+        )
+        viewModel.loadWeek(settledWeekMonday)
+        if (weekPagerState.currentPage != settledWeekPage) {
+            jumpToWeek(settledWeekPage)
+        }
+    }
+
+    // Background control-work enrichment for the settled day (avoids spamming requests during swipe)
+    val settledWeekEvents = uiState.weekEventsMap[settledWeekKey]
+    LaunchedEffect(settledDateIso, settledWeekEvents?.size, uiState.snapshot?.syncedAtMs) {
+        if (!settledWeekEvents.isNullOrEmpty()) {
+            viewModel.enrichDayControlWorks(settledDateIso)
         }
     }
 
@@ -211,9 +327,13 @@ fun ScheduleScreen(
         // Horizontal Week Calendar Pager
         HorizontalPager(
             state = weekPagerState,
+            key = { it },
+            beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
-            val monday = baseMonday.plusWeeks((page - WEEK_PAGER_CENTER).toLong())
+            val monday = remember(page, baseMonday) {
+                baseMonday.plusWeeks((page - WEEK_PAGER_CENTER).toLong())
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -231,18 +351,14 @@ fun ScheduleScreen(
                     val hasPhotoSched = uiState.customSchedules.containsKey(dIso)
                     val hasControlWork = dIso in controlWorkDates
 
-                    val circleBg by animateColorAsState(
-                        targetValue = if (isSelected) Palette.AccentBlue else Color.Transparent,
-                        animationSpec = tween(220),
-                        label = "day_circle",
-                    )
+                    val circleBg = if (isSelected) Palette.AccentBlue else Color.Transparent
 
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                scope.launch { dayPagerState.animateScrollToPage(targetDayPage) }
+                                scope.launch { jumpToDay(targetDayPage) }
                             }
                             .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -305,8 +421,7 @@ fun ScheduleScreen(
         }
 
         // Month + Today + Photo + Week Arrows Row
-        val selectedIso = DateUtils.formatIso(selectedDate)
-        val hasSelectedCustom = uiState.customSchedules.containsKey(selectedIso)
+        val hasSelectedCustom = uiState.customSchedules.containsKey(selectedDateIso)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -320,7 +435,7 @@ fun ScheduleScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Text(
-                        text = DateUtils.monthTitleAdaptive(selectedDate, today.year),
+                        text = DateUtils.monthTitleAdaptive(headerMonthDate, today.year),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -332,7 +447,10 @@ fun ScheduleScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            scope.launch { dayPagerState.animateScrollToPage(initialDayPage) }
+                            scope.launch {
+                                jumpToWeek(todayWeekPage)
+                                jumpToDay(todayDayPage)
+                            }
                         },
                 ) {
                     Text(
@@ -380,16 +498,14 @@ fun ScheduleScreen(
                         .size(34.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            val custom = uiState.customSchedules[selectedIso]
-                            val rows = if (custom != null && selectedIso !in preferDiaryDates) {
+                            val custom = uiState.customSchedules[selectedDateIso]
+                            val rows = if (custom != null && selectedDateIso !in preferDiaryDates) {
                                 custom.lessons.map { l ->
                                     val t = if (l.startTime.isNotBlank() && l.endTime.isNotBlank()) "${l.startTime}–${l.endTime}" else l.startTime
                                     Triple(t, l.subject, PhotoScheduleParser.formatRoomLabel(l.room))
                                 }
                             } else {
-                                uiState.weekEventsMap[selectedWeekKey].orEmpty()
-                                    .filter { it.startAt.startsWith(selectedIso) }
-                                    .sortedBy { it.startAt }
+                                eventsByDateMap[selectedDateIso].orEmpty()
                                     .map { ev ->
                                         val t = if (ev.isAllDay == true) "Весь день"
                                         else "${DateUtils.timeFromIso(ev.startAt)}–${DateUtils.timeFromIso(ev.finishAt)}"
@@ -423,8 +539,7 @@ fun ScheduleScreen(
                         .size(34.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            val prev = (dayPagerState.currentPage - 7).coerceAtLeast(0)
-                            scope.launch { dayPagerState.animateScrollToPage(prev) }
+                            scope.launch { jumpToWeek(weekPagerState.currentPage - 1) }
                         },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -438,8 +553,7 @@ fun ScheduleScreen(
                         .size(34.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            val next = (dayPagerState.currentPage + 7).coerceAtMost(dayPagerState.pageCount - 1)
-                            scope.launch { dayPagerState.animateScrollToPage(next) }
+                            scope.launch { jumpToWeek(weekPagerState.currentPage + 1) }
                         },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -452,6 +566,7 @@ fun ScheduleScreen(
         // Smooth Horizontal Day-to-Day Swipe & Animated Pager!
         HorizontalPager(
             state = dayPagerState,
+            key = { it },
             beyondViewportPageCount = 1,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { page ->
@@ -462,87 +577,22 @@ fun ScheduleScreen(
             val pageWeekKey = remember(pageWeekMonday) { DateUtils.formatIso(pageWeekMonday) }
             val pageDateIso = remember(pageDate) { DateUtils.formatIso(pageDate) }
 
-            LaunchedEffect(pageWeekKey) {
-                viewModel.loadWeek(pageWeekMonday)
-            }
-
-            val weekEvents = uiState.weekEventsMap[pageWeekKey]
-            val dayEvents = remember(weekEvents, pageDateIso) {
-                weekEvents.orEmpty()
-                    .filter { it.startAt.startsWith(pageDateIso) }
-                    .sortedBy { it.startAt }
-            }
-            val daySnapshotMarks = remember(uiState.snapshot, pageDateIso) {
-                val seen = HashSet<Long>()
-                buildList {
-                    uiState.snapshot?.marksByDate.orEmpty()
-                        .filter { it.lessonDate.startsWith(pageDateIso) }
-                        .forEach { m ->
-                            if (seen.add(m.id)) {
-                                add(
-                                    Triple(
-                                        m.subjectId,
-                                        m.subjectName,
-                                        EventMark(
-                                            id = m.id,
-                                            value = m.value,
-                                            weight = m.weight,
-                                            comment = m.comment,
-                                            controlFormName = m.controlFormName,
-                                            isExam = m.isExam,
-                                            isPoint = m.isPoint,
-                                            date = m.lessonDate,
-                                        ),
-                                    )
-                                )
-                            }
-                        }
-                    uiState.snapshot?.subjectMarks.orEmpty().forEach { s ->
-                        s.periods?.forEach { p ->
-                            p.marks.filter { it.date.startsWith(pageDateIso) }.forEach { g ->
-                                if (seen.add(g.id)) {
-                                    add(
-                                        Triple(
-                                            s.subjectId,
-                                            s.subjectName,
-                                            EventMark(
-                                                id = g.id,
-                                                value = g.value,
-                                                weight = g.weight,
-                                                comment = g.comment,
-                                                controlFormName = g.controlFormName,
-                                                isExam = g.isExam,
-                                                isPoint = g.isPoint,
-                                                date = g.date,
-                                            ),
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            val weekEventsLoaded = uiState.weekEventsMap.containsKey(pageWeekKey)
+            val weekLoadFailed = pageWeekKey in uiState.weekLoadFailed
+            val dayEvents = eventsByDateMap[pageDateIso].orEmpty()
+            val daySnapshotMarks = marksByDateMap[pageDateIso].orEmpty()
             val customSchedule = uiState.customSchedules[pageDateIso]
             val showCustom = customSchedule != null && pageDateIso !in preferDiaryDates
-            val dayHomeworks = remember(uiState.snapshot?.homeworks, pageDateIso, uiState.homeworkDoneOverrides) {
-                uiState.snapshot?.homeworks.orEmpty()
-                    .filter { it.date.startsWith(pageDateIso) }
-                    .map { hw ->
-                        Triple(
-                            hw.subjectId,
-                            hw.subjectName,
-                            uiState.homeworkDoneOverrides[hw.homeworkEntryStudentId] ?: hw.isDone,
-                        )
-                    }
-            }
+            val dayHomeworks = homeworksByDateMap[pageDateIso].orEmpty()
 
             DaySchedulePage(
                 date = pageDate,
                 isToday = pageDate == today,
                 nowTime = nowTime,
                 holidayTitle = holidayDates[pageDateIso],
-                weekEventsLoaded = weekEvents != null,
+                weekEventsLoaded = weekEventsLoaded,
+                weekLoadFailed = weekLoadFailed,
+                onRetryWeek = { viewModel.loadWeek(pageWeekMonday, forceRetry = true) },
                 dayEvents = dayEvents,
                 daySnapshotMarks = daySnapshotMarks,
                 dayHomeworks = dayHomeworks,
@@ -635,7 +685,15 @@ fun ScheduleScreen(
                     showPhotoSheet = false
                     val diffDays = ChronoUnit.DAYS.between(baseMonday, savedDate).toInt()
                     val targetPage = (DAY_PAGER_CENTER + diffDays).coerceIn(0, dayPagerState.pageCount - 1)
-                    scope.launch { dayPagerState.animateScrollToPage(targetPage) }
+                    val targetWeek = ScheduleNavigationHelper.weekPageForDayPage(
+                        targetPage,
+                        DAY_PAGER_CENTER,
+                        WEEK_PAGER_CENTER,
+                    )
+                    scope.launch {
+                        jumpToWeek(targetWeek)
+                        jumpToDay(targetPage)
+                    }
                 },
                 onDismiss = { showPhotoSheet = false },
             )
@@ -654,6 +712,8 @@ private fun DaySchedulePage(
     nowTime: LocalTime,
     holidayTitle: String?,
     weekEventsLoaded: Boolean,
+    weekLoadFailed: Boolean,
+    onRetryWeek: () -> Unit,
     dayEvents: List<ScheduleEvent>,
     daySnapshotMarks: List<Triple<Long, String, EventMark>>,
     dayHomeworks: List<Triple<Long, String, Boolean>>,
@@ -857,6 +917,25 @@ private fun DaySchedulePage(
             }
         } else {
             when {
+                !weekEventsLoaded && weekLoadFailed -> {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 72.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Не удалось загрузить расписание",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Button(onClick = onRetryWeek, shape = RoundedCornerShape(12.dp)) {
+                                Text("Повторить")
+                            }
+                        }
+                    }
+                }
                 !weekEventsLoaded -> {
                     item {
                         Box(Modifier.fillMaxWidth().padding(vertical = 72.dp), contentAlignment = Alignment.Center) {

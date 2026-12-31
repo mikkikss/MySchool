@@ -96,6 +96,7 @@ data class MainUiState(
     val classmateNames: Map<String, String> = emptyMap(),
     val homeworkDoneOverrides: Map<Long, Boolean> = emptyMap(),
     val weekEventsMap: Map<String, List<ScheduleEvent>> = emptyMap(),
+    val weekLoadFailed: Set<String> = emptySet(),
     val quarterRankings: Map<String, List<RankMember>> = emptyMap(),
     val quarterRankingFailed: Set<String> = emptySet(),
     val customSchedules: Map<String, CustomDaySchedule> = emptyMap(),
@@ -130,6 +131,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val store = LocalStore(application)
     val repo = DiaryRepository(store)
     private val enrichedControlDates = ConcurrentHashMap.newKeySet<String>()
+    private val loadingWeeks = ConcurrentHashMap.newKeySet<String>()
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -185,7 +187,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val session = _uiState.value.session ?: return
         if (_uiState.value.isSyncing) return
         enrichedControlDates.clear()
-        _uiState.update { it.copy(isSyncing = true, syncError = if (isBackground) it.syncError else null) }
+        loadingWeeks.clear()
+        _uiState.update {
+            it.copy(
+                isSyncing = true,
+                syncError = if (isBackground) it.syncError else null,
+                weekLoadFailed = emptySet(),
+            )
+        }
 
         viewModelScope.launch {
             val res = repo.syncAll(session)
@@ -284,10 +293,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isBlank()) return
         repo.clearMemoryCaches()
         enrichedControlDates.clear()
+        loadingWeeks.clear()
         _uiState.update {
             it.copy(
                 snapshot = null,
                 weekEventsMap = emptyMap(),
+                weekLoadFailed = emptySet(),
                 quarterRankings = emptyMap(),
                 quarterRankingFailed = emptySet(),
                 homeworkDoneOverrides = emptyMap(),
@@ -310,10 +321,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.saveChildIndex(index)
         repo.clearMemoryCaches()
         enrichedControlDates.clear()
+        loadingWeeks.clear()
         _uiState.update {
             it.copy(
                 session = updated,
                 weekEventsMap = emptyMap(),
+                weekLoadFailed = emptySet(),
                 quarterRankings = emptyMap(),
                 quarterRankingFailed = emptySet(),
             )
@@ -326,6 +339,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.clearSession()
         repo.clearMemoryCaches()
         enrichedControlDates.clear()
+        loadingWeeks.clear()
         runCatching { CookieManager.getInstance().removeAllCookies(null) }
         _uiState.update {
             MainUiState(
@@ -371,15 +385,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Feature actions ---
 
-    fun loadWeek(monday: LocalDate) {
+    fun loadWeek(monday: LocalDate, forceRetry: Boolean = false) {
         val session = _uiState.value.session ?: return
         val child = _uiState.value.activeChild ?: return
         val key = DateUtils.formatIso(monday)
-        if (_uiState.value.weekEventsMap.containsKey(key)) return
+        if (!forceRetry && (_uiState.value.weekEventsMap.containsKey(key) || key in _uiState.value.weekLoadFailed)) return
+        if (!loadingWeeks.add(key)) return
+        if (forceRetry) {
+            _uiState.update { it.copy(weekLoadFailed = it.weekLoadFailed - key) }
+        }
 
         viewModelScope.launch {
-            repo.loadWeekEvents(session, child.studentId, child.contingentGuid, monday).onSuccess { events ->
-                _uiState.update { it.copy(weekEventsMap = it.weekEventsMap + (key to events)) }
+            try {
+                repo.loadWeekEvents(session, child.studentId, child.contingentGuid, monday)
+                    .onSuccess { events ->
+                        _uiState.update {
+                            it.copy(
+                                weekEventsMap = it.weekEventsMap + (key to events),
+                                weekLoadFailed = it.weekLoadFailed - key,
+                            )
+                        }
+                    }
+                    .onFailure {
+                        _uiState.update { it.copy(weekLoadFailed = it.weekLoadFailed + key) }
+                    }
+            } finally {
+                loadingWeeks.remove(key)
             }
         }
     }
